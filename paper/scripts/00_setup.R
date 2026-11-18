@@ -43,6 +43,15 @@ H3_HALF_LIFE <- 12.32   # tritium half-life, years (Lucas and Unterweger 2000)
 C14_HALF_LIFE <- 5730   # carbon-14 half-life used by Kimball and Christensen
                         # (1996)
 SEED <- 20261006        # fixed seed for every Monte Carlo step
+FT_TO_M <- 0.3048
+CFS_TO_LPS <- 28.3168   # ft3/s to L/s
+
+# hard-coded NWIS aquifer codes for the Navajo Sandstone: both spellings of
+# the Navajo (220NVJO, 220NAVJ), the 227 variant used for a few Utah sites, and
+# the Glen Canyon Group (227GLNC) (02, 21)
+NAVAJO_AQUIFER_CODES <- c("220NVJO", "220NAVJ", "227NVJO", "227GLNC")
+# the Four Corners states, where the Navajo Sandstone crops out (02, 21)
+FOUR_CORNERS <- c("Utah", "Arizona", "Colorado", "New Mexico")
 
 
 # ---- Site groups used throughout --------------------------------------------

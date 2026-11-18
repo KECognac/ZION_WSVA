@@ -1,0 +1,2179 @@
+---
+title: "Springs and groundwater levels of the Navajo Sandstone (USGS): Utah, Arizona, Colorado and New Mexico"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+params:
+  # springs within this distance of mapped Navajo outcrop are kept
+  near_km: 2
+  # springs need at least this many discharge values to get a time-series panel
+  min_meas_plot: 4
+  # wells: Navajo-coded wells farther than this from the outcrop are dropped
+  # (miscoded sites; the aquifer extends at depth well beyond its outcrop)
+  well_max_km: 100
+  # wells with a hydrograph callout: at least this many levels ...
+  min_wl_meas: 20
+  # ... and at most this many wells, spread across the region
+  n_callout_wells: 10
+  # head contours are drawn only within this distance of a well or spring
+  contour_mask_km: 15
+  # spring heads: 3DEP and NWIS elevations must agree within this (m)
+  spring_elev_tol_m: 30
+  # springs more than this far above the wells-only surface, where a well is
+  # within contour_mask_km, are treated as perched and not used (m)
+  perched_tol_m: 100
+  # exploratory extrapolated surface: head points south of this latitude, and
+  # a spline only in connected areas with at least this many points
+  extrap_max_lat: 39.5
+  extrap_min_points: 10
+  # ... and no farther than this from a head point (km)
+  extrap_max_km: 40
+  # inferred Navajo extent: circle around each coded well or spring, and the
+  # half-width of the gaps bridged between outcrop and wells (km)
+  extent_point_km: 5
+  extent_close_km: 25
+---
+
+```{r setup, include = FALSE}
+# Knit from anywhere: every path below is relative to the repository root
+# (ZION_WSVA/), two levels above this file.
+knitr::opts_knit$set(root.dir = normalizePath(file.path(getwd(), "..", "..")))
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      fig.width = 8, fig.height = 6, dpi = 150)
+```
+
+```{r packages}
+# shared paths (EXT), tidyverse packages and theme_paper()
+source("paper/scripts/00_setup.R")
+suppressPackageStartupMessages({
+  library(sf)
+  library(dataRetrieval)
+  library(mapview)   # interactive map in the Map section
+})
+sf_use_s2(FALSE)
+
+# Everything this document downloads is cached here; delete a file to fetch
+# it again. (Writes stay inside data/park/ZION/paper/data.)
+CACHE <- file.path(EXT, "navajo_springs")
+dir.create(CACHE, showWarnings = FALSE, recursive = TRUE)
+
+# The Four Corners states, where the Navajo Sandstone crops out
+STATES <- tibble(
+  abbr = c("UT", "AZ", "CO", "NM"),
+  name = c("Utah", "Arizona", "Colorado", "New Mexico")
+)
+ALBERS <- 5070   # CONUS Albers equal area (m), for distances across states
+
+# hard-coded NWIS aquifer codes for the Navajo Sandstone: both spellings of
+# the Navajo (220NVJO, 220NAVJ), the 227 variant used for a few Utah wells, and
+# the Glen Canyon Group (227GLNC), which is mostly Navajo
+NAVAJO_AQUIFER <- c("220NVJO", "220NAVJ", "227NVJO", "227GLNC")
+FT_TO_M <- 0.3048
+
+# Run `f` once and keep its result as an .rds file in CACHE
+cached <- function(name, f) {
+  p <- file.path(CACHE, name)
+  if (!file.exists(p)) saveRDS(f(), p)
+  readRDS(p)
+}
+```
+
+## Spring sites
+
+All NWIS sites with site type `SP` (spring) in the four states.
+
+```{r springs}
+springs_all <- STATES$name %>%
+  map(function(st) {
+    cached(sprintf("nwis_springs_%s.rds", str_replace_all(st, " ", "_")),
+           function() read_waterdata_monitoring_location(state_name = st,
+                                                         site_type_code = "SP"))
+  }) %>%
+  # column types differ between states (an all-empty column comes back as
+  # character), so make every attribute character before binding
+  map(~ .x %>% mutate(across(-geometry, as.character))) %>%
+  bind_rows() %>%
+  st_transform(ALBERS) %>%
+  mutate(navajo_coded = aquifer_code %in% NAVAJO_AQUIFER)
+
+springs_all %>%
+  st_drop_geometry() %>%
+  count(state_name, navajo_coded, name = "springs")
+```
+
+## Navajo Sandstone outcrop
+
+The source is the USGS State Geologic Map Compilation (SGMC; Horton et al.
+2017), one shapefile per state (`<ST>.zip` from mrdata.usgs.gov; UT 15.8 MB,
+AZ 7.6 MB, CO 8.1 MB). The files are downloaded on the first knit and cached.
+The state maps are small scale (1:500,000 to 1:1,000,000) and none maps the
+Navajo Sandstone on its own. The units used are the Glen Canyon Group or its
+equivalent, so "Navajo outcrop" below includes the Kayenta, Moenave and
+Wingate formations:
+
+| State | Map label | Unit |
+|---|---|---|
+| UT | `Jg` | Glen Canyon Group (Navajo, Kayenta, Wingate, Moenave; Nugget equivalent in the north) |
+| AZ | `Jgc` | Glen Canyon Group (Navajo, Kayenta, Moenave) |
+| CO | `J@g` | Glen Canyon Sandstone |
+
+Two Colorado units that combine the Glen Canyon with other formations (`J@gc`
+with the Chinle, `J@mg` with the Morrison, Curtis and Entrada) are left out. The
+New Mexico map has no unit that names the Navajo or the Glen Canyon Group, so
+New Mexico springs enter only through their NWIS aquifer code.
+
+```{r outcrop}
+# hard-coded: the map label of the Glen Canyon unit in each state's map
+GLEN_CANYON <- tibble(abbr = c("UT", "AZ", "CO"),
+                      label = c("Jg", "Jgc", "J@g"))
+options(timeout = max(600, getOption("timeout")))   # allow a slow server
+
+# Download (once), unzip and read the polygon layer of one state's map
+read_state_geology <- function(abbr) {
+  zip_path <- file.path(CACHE, str_c(abbr, ".zip"))
+  if (!file.exists(zip_path)) {
+    download.file(
+      sprintf("https://mrdata.usgs.gov/geology/state/shp/%s.zip", abbr),
+      zip_path, mode = "wb")
+  }
+  geo_dir <- file.path(CACHE, str_c(abbr, "_geology"))
+  if (!dir.exists(geo_dir)) unzip(zip_path, exdir = geo_dir)
+  st_read(file.path(geo_dir, str_c(abbr, "_geol_poly.shp")), quiet = TRUE) %>%
+    select(STATE, ORIG_LABEL, UNIT_LINK) %>%
+    st_make_valid() %>%
+    st_transform(ALBERS)
+}
+
+navajo <- GLEN_CANYON %>%
+  pmap(function(abbr, label) {
+    read_state_geology(abbr) %>% filter(ORIG_LABEL == label)
+  }) %>%
+  bind_rows()
+
+# every state must contribute some outcrop
+navajo %>%
+  st_drop_geometry() %>%
+  count(STATE, ORIG_LABEL, name = "polygons")
+stopifnot(n_distinct(navajo$STATE) == nrow(GLEN_CANYON))
+
+navajo_outcrop <- st_union(navajo)
+```
+
+## Zion National Park and the Hurricane fault
+
+Drawn on every map for orientation. The park boundary is the NPS boundary file
+cached by `paper/scripts/02_download_external.R`. The Hurricane fault zone (all
+of its sections) and the Sevier section of the Sevier/Toroweap fault zone come
+from the USGS Quaternary Fault and Fold Database, queried by name from the
+USGS map service on the first knit and cached.
+
+```{r context}
+zion <- st_read(file.path(EXT, "nps_boundary/nps_boundary.shp"),
+                quiet = TRUE) %>%
+  filter(UNIT_CODE == "ZION") %>%
+  st_transform(ALBERS)
+stopifnot(nrow(zion) == 1)
+
+# national layer (21) of the Quaternary faults service, as GeoJSON
+hurricane <- cached("qfaults_hurricane_fault.rds", function() {
+  st_read(str_c(
+    "https://earthquake.usgs.gov/arcgis/rest/services/haz/Qfaults/MapServer/",
+    "21/query?where=",
+    URLencode("fault_name LIKE '%Hurricane%'", reserved = TRUE),
+    "&outFields=fault_name,section_name,slip_sense&outSR=4326&f=geojson"
+  ), quiet = TRUE)
+}) %>%
+  st_transform(ALBERS)
+stopifnot(nrow(hurricane) > 0)
+
+# Sevier fault: the Sevier section of the Sevier/Toroweap fault zone, from the
+# same service
+sevier <- cached("qfaults_sevier_fault.rds", function() {
+  st_read(str_c(
+    "https://earthquake.usgs.gov/arcgis/rest/services/haz/Qfaults/MapServer/",
+    "21/query?where=",
+    # the service's firewall rejects queries with an encoded "/" or with
+    # AND, so query the section name and check the fault name below
+    URLencode("section_name = 'Sevier section'", reserved = TRUE),
+    "&outFields=fault_name,section_name,slip_sense&outSR=4326&f=geojson"
+  ), quiet = TRUE)
+}) %>%
+  filter(fault_name == "Sevier/Toroweap fault zone") %>%
+  st_transform(ALBERS)
+stopifnot(nrow(sevier) > 0)
+
+bind_rows(hurricane, sevier) %>%
+  st_drop_geometry() %>%
+  count(fault_name, section_name, name = "mapped traces")
+
+# label anchors: the park centroid, and the point on the fault nearest the
+# fault's own centroid (the centroid of a long fault lies off the trace)
+zion_anchor <- st_centroid(st_geometry(zion))
+# point on a fault nearest its own centroid
+line_anchor <- function(lines) {
+  u <- st_union(lines)
+  st_nearest_points(st_centroid(u), u) %>%
+    st_cast("POINT") %>%
+    .[2]
+}
+fault_anchor <- line_anchor(hurricane)
+sevier_anchor <- line_anchor(sevier)
+
+# layers added to every static map below; labels are nudged off to the side
+# (in map units, m) and joined to their feature by a short line
+context_layers <- list(
+  geom_sf(data = zion, fill = NA, color = "#1b7837", linewidth = 0.5),
+  geom_sf(data = hurricane, color = "#b2182b", linewidth = 0.45),
+  geom_sf(data = sevier, color = "#d95f02", linewidth = 0.45),
+  ggrepel::geom_text_repel(
+    data = st_sf(label = "Sevier fault", geometry = sevier_anchor),
+    aes(geometry = geometry, label = label), stat = "sf_coordinates",
+    color = "#d95f02", size = 2.6, fontface = "bold", nudge_x = 70000,
+    min.segment.length = 0, segment.size = 0.25, seed = 2
+  ),
+  ggrepel::geom_text_repel(
+    data = st_sf(label = "Zion NP", geometry = zion_anchor),
+    aes(geometry = geometry, label = label), stat = "sf_coordinates",
+    color = "#1b7837", size = 2.6, fontface = "bold", nudge_x = 60000,
+    nudge_y = 30000, min.segment.length = 0, segment.size = 0.25, seed = 2
+  ),
+  ggrepel::geom_text_repel(
+    data = st_sf(label = "Hurricane fault", geometry = fault_anchor),
+    aes(geometry = geometry, label = label), stat = "sf_coordinates",
+    color = "#b2182b", size = 2.6, fontface = "bold", nudge_x = -70000,
+    min.segment.length = 0, segment.size = 0.25, seed = 2
+  )
+)
+```
+
+## Inferred extent of the Navajo aquifer
+
+Where the Navajo Sandstone exists below the surface is inferred from three
+things, all in this document: its outcrop (the Glen Canyon Group on the state
+geologic maps), wells and springs that NWIS codes to the Navajo aquifer (each
+proves the aquifer is there), and the outcrop of older rocks, where it has
+been eroded away.
+
+1. Outcrop and a `r params$extent_point_km`-km circle around
+   each coded well or spring (those more than `r params$well_max_km` km from
+   any outcrop are miscoded and left out) are joined.
+2. Gaps narrower than about `r 2 * params$extent_close_km` km
+   between them are bridged (the shape is widened by `r params$extent_close_km` km and
+   shrunk back), and any area fully enclosed is filled: ground surrounded by
+   Navajo outcrop and wells (Black Mesa, for example) is assumed to be
+   underlain by it.
+3. Areas where the Navajo is absent are removed: units whose age names only
+   Triassic or older periods (Triassic, Permian, Pennsylvanian, Mississippian,
+   Devonian, Silurian, Ordovician, Cambrian, Proterozoic, Archean) and no
+   Jurassic or younger one. The state maps lump the Kayenta Formation with the
+   Navajo, so in practice this is the outcrop of the Chinle and Moenkopi
+   formations and older rocks. Units of mixed age that include the Glen Canyon
+   (for example `J@gc` in Colorado) are not counted as absent.
+
+The result is limited to Utah, Arizona and Colorado (New Mexico has no Glen
+Canyon unit on its state map). It is conservative where the Navajo is deeply
+buried and has neither outcrop nor wells nearby, as beneath the Uinta Basin.
+For comparison, the published extent of the Navajo-Nugget aquifer from the
+USGS Regional Aquifer System Analysis of the Upper Colorado River Basin
+(Freethey and Cordy 1991; digital data, Sweetkind and Masbruch 2020,
+doi:10.5066/P9HPE08L; downloaded once and cached) is drawn as a dotted blue
+line. It covers only the Upper Colorado River Basin, so not Zion, St George,
+Kanab or Black Mesa.
+
+```{r navajo-extent, fig.height = 8}
+# state outlines, used by every map below
+states <- st_read(file.path(EXT, "basemap_states.gpkg"), quiet = TRUE) %>%
+  st_transform(ALBERS) %>%
+  filter(NAME %in% STATES$name)
+three_states <- states %>%
+  filter(NAME %in% c("Utah", "Arizona", "Colorado")) %>%
+  st_union()
+
+# State names, placed inside the part of each state within a map frame
+# (xlim, ylim in the units of `crs`); states with little area in the frame
+# are not labelled
+state_labels <- function(xlim, ylim, crs = ALBERS) {
+  frame <- st_as_sfc(st_bbox(c(xmin = xlim[[1]], xmax = xlim[[2]],
+                               ymin = ylim[[1]], ymax = ylim[[2]]),
+                             crs = st_crs(crs)))
+  lab <- states %>%
+    st_transform(crs) %>%
+    st_intersection(frame) %>%
+    filter(as.numeric(st_area(.)) > 0.03 * as.numeric(st_area(frame))) %>%
+    st_point_on_surface()
+  # white backing so the names stay readable over dark map units
+  geom_sf_label(data = lab, aes(label = toupper(NAME)), color = "grey40",
+                size = 3.2, fontface = "bold", fill = alpha("white", 0.7),
+                label.size = 0)
+}
+
+# Navajo-coded wells (cached; also used for the water levels below)
+wells_sites <- STATES$name %>%
+  map(function(st) {
+    cached(sprintf("nwis_navajo_wells_%s.rds", str_replace_all(st, " ", "_")),
+           function() read_waterdata_monitoring_location(
+             state_name = st, site_type_code = "GW",
+             aquifer_code = NAVAJO_AQUIFER))
+  }) %>%
+  # a state without Navajo wells returns an empty table
+  discard(~ nrow(.x) == 0) %>%
+  # make every attribute character so the states bind (as for the springs)
+  map(~ .x %>% mutate(across(-geometry, as.character))) %>%
+  bind_rows() %>%
+  st_transform(ALBERS)
+
+# hard-coded: age terms for "older than the Navajo" and "Jurassic or younger"
+OLDER_TERMS <- str_c("Triassic|Permian|Pennsylvanian|Carboniferous|Mississip|",
+                     "Devonian|Silurian|Ordovician|Cambrian|Proterozoic|",
+                     "Precambrian|Archean|Paleozoic")
+YOUNGER_TERMS <- str_c("Jurassic|Cretaceous|Tertiary|Quaternary|Cenozoic|",
+                       "Paleocene|Eocene|Oligocene|Miocene|Pliocene|",
+                       "Pleistocene|Holocene")
+
+# map units older than the Navajo, from each state's unit table
+older_units <- GLEN_CANYON$abbr %>%
+  map(function(abbr) {
+    read_csv(file.path(CACHE, str_c(abbr, "_geology"),
+                       str_c(abbr, "_units.csv")),
+             col_types = cols(.default = "c")) %>%
+      transmute(state = abbr, UNIT_LINK = unit_link, unit_name, unit_age)
+  }) %>%
+  bind_rows() %>%
+  filter(str_detect(unit_age, OLDER_TERMS),
+         !str_detect(unit_age, YOUNGER_TERMS))
+
+# their outcrop, as one polygon (read_state_geology() is cached on disk)
+navajo_absent <- GLEN_CANYON$abbr %>%
+  map(~ read_state_geology(.x) %>%
+        filter(UNIT_LINK %in% older_units$UNIT_LINK) %>%
+        st_union()) %>%
+  reduce(c) %>%
+  st_union()
+
+# 1. outcrop and circles around coded wells and springs (simplified to 250 m
+# so the polygon operations stay fast)
+SIMPLIFY_M <- 250
+evidence <- c(st_geometry(wells_sites),
+              st_geometry(filter(springs_all, navajo_coded)))
+evidence <- evidence[as.numeric(st_distance(evidence, navajo_outcrop)) / 1000 <=
+                       params$well_max_km]
+extent_base <- c(st_simplify(navajo_outcrop, dTolerance = SIMPLIFY_M),
+                 st_union(st_buffer(evidence, params$extent_point_km * 1000))) %>%
+  st_union()
+
+# Remove the holes of a (multi)polygon, keeping each outer ring
+fill_holes <- function(g) {
+  st_cast(st_sfc(g), "POLYGON") %>%
+    map(~ st_polygon(.x[1])) %>%
+    st_sfc(crs = st_crs(g)) %>%
+    st_union()
+}
+
+# 2. bridge narrow gaps and fill enclosed areas; 3. remove absent areas
+navajo_extent <- extent_base %>%
+  st_buffer(params$extent_close_km * 1000) %>%
+  st_buffer(-params$extent_close_km * 1000) %>%
+  st_union(extent_base) %>%
+  fill_holes() %>%
+  st_difference(st_simplify(navajo_absent, dTolerance = SIMPLIFY_M)) %>%
+  st_intersection(three_states)
+
+# published extent (Upper Colorado River Basin only)
+rasa_dir <- file.path(CACHE, "rasa_pp1411c")
+rasa_zip <- file.path(rasa_dir, "Shapefiles_PP1411C.zip")
+if (!file.exists(rasa_zip)) {
+  dir.create(rasa_dir, showWarnings = FALSE)
+  download.file(str_c("https://www.sciencebase.gov/catalog/file/get/",
+                      "5f173ed582cef313ed841a77?f=__disk__9a%2F44%2F34%2F",
+                      "9a443467a194ab21b3ad19742a60d5275f43ae09"),
+                rasa_zip, mode = "wb")
+}
+rasa_shp <- file.path(rasa_dir, "Shapefiles_PP1411C", "P3A_Navajo_extent.shp")
+if (!file.exists(rasa_shp)) unzip(rasa_zip, exdir = rasa_dir)
+rasa_extent <- st_read(rasa_shp, quiet = TRUE) %>%
+  st_transform(ALBERS) %>%
+  st_union()
+
+# checks: share of coded wells and springs inside, and overlap with the
+# published extent within the three states
+rasa_3 <- st_intersection(rasa_extent, three_states)
+tibble(
+  `inferred extent (km2)` = as.numeric(st_area(navajo_extent)) / 1e6,
+  `coded wells and springs inside (%)` =
+    100 * mean(lengths(st_intersects(st_buffer(evidence, 1000),
+                                     navajo_extent)) > 0),
+  `published extent in UT, AZ, CO (km2)` = as.numeric(st_area(rasa_3)) / 1e6,
+  `of which inside the inferred extent (%)` =
+    100 * as.numeric(st_area(st_intersection(rasa_3, navajo_extent))) /
+    as.numeric(st_area(rasa_3))
+) %>%
+  knitr::kable(digits = 0)
+
+# layer added to the regional maps below: pale fill, dashed outline
+extent_layers <- list(
+  geom_sf(data = navajo_extent, fill = "#f6e7d8", color = "#b07a4f",
+          linetype = "dashed", linewidth = 0.25)
+)
+
+bb_ext <- st_bbox(st_buffer(st_union(c(navajo_extent, rasa_3)), 30000))
+ggplot() +
+  geom_sf(data = states, fill = "grey97", color = "grey40") +
+  geom_sf(data = navajo_absent, fill = "grey35", color = NA) +
+  extent_layers +
+  geom_sf(data = navajo_outcrop, fill = "#e8b48a", color = NA) +
+  geom_sf(data = rasa_extent, fill = NA, color = "#2060cc",
+          linetype = "dotted", linewidth = 0.5) +
+  geom_sf(data = evidence, size = 0.25) +
+  context_layers +
+  state_labels(bb_ext[c("xmin", "xmax")], bb_ext[c("ymin", "ymax")]) +
+  coord_sf(xlim = bb_ext[c("xmin", "xmax")], ylim = bb_ext[c("ymin", "ymax")]) +
+  labs(x = NULL, y = NULL, title = "Inferred extent of the Navajo aquifer",
+       subtitle = paste(
+         "Tan: outcrop. Pale tan, dashed: inferred extent. Dark grey: Navajo absent.",
+         "Dotted blue: published Navajo-Nugget extent (Upper Colorado River Basin only).",
+         "Points: wells and springs coded to the Navajo.", sep = "\n")) +
+  theme_paper(9)
+```
+
+## Springs used
+
+A spring is kept if NWIS codes it to the Navajo aquifer or if it lies within
+`r params$near_km` km of mapped Navajo outcrop. Springs near the outcrop that
+NWIS codes to a different aquifer (for example a Quaternary deposit or the
+Weber Sandstone) are kept but flagged as "Near outcrop, other aquifer": they
+probably do not discharge Navajo water.
+
+```{r select}
+springs <- springs_all %>%
+  mutate(
+    # 0 km for springs on the outcrop
+    dist_outcrop_km = as.numeric(st_distance(., navajo_outcrop)) / 1000,
+    near_outcrop = dist_outcrop_km <= params$near_km
+  ) %>%
+  filter(navajo_coded | near_outcrop) %>%
+  mutate(selected_by = case_when(
+    navajo_coded & near_outcrop ~ "Aquifer code and outcrop",
+    navajo_coded ~ "Aquifer code",
+    is.na(aquifer_code) ~ "Near outcrop",
+    TRUE ~ "Near outcrop, other aquifer"
+  ))
+
+springs %>%
+  st_drop_geometry() %>%
+  count(state_name, selected_by, name = "springs") %>%
+  pivot_wider(names_from = selected_by, values_from = springs, values_fill = 0)
+```
+
+## Discharge
+
+Three USGS sources, all converted to L/s:
+
+- field measurements (`read_waterdata_field_measurements`), parameters 00060
+  (discharge) and 00061 (instantaneous discharge);
+- discharge recorded with water-quality samples (`read_waterdata_samples`),
+  parameters 00060 and 00061 (ft^3^/s) and 00059 (gal/min). Parameter 30209
+  (m^3^/s) is not used: it is reported to 0.01 m^3^/s (10 L/s), which turns
+  most spring flows into zero;
+- daily mean discharge (`read_waterdata_daily`, parameter 00060, statistic
+  00003) for any spring that is gaged.
+
+```{r discharge}
+ids <- springs$monitoring_location_id
+# cache names carry a hash of the site list, so a new selection refetches
+ids_hash <- rlang::hash(ids)
+
+# conversion factors to L/s for every unit that occurs
+TO_LPS <- c("ft^3/s" = 28.3168, "ft3/sec" = 28.3168, "gal/min" = 0.0630902)
+
+field <- cached(sprintf("field_q_%s.rds", ids_hash), function() {
+  read_waterdata_field_measurements(monitoring_location_id = ids,
+                                    parameter_code = c("00060", "00061"))
+}) %>%
+  st_drop_geometry() %>%
+  transmute(monitoring_location_id, date = as.Date(time), value,
+            unit = unit_of_measure,
+            estimated = observing_procedure %in% "Estimated",
+            source = "Field measurement")
+
+# the samples service takes a limited number of sites per request
+samples <- cached(sprintf("samples_q_%s.rds", ids_hash), function() {
+  split(ids, ceiling(seq_along(ids) / 100)) %>%
+    map(function(chunk) {
+      read_waterdata_samples(monitoringLocationIdentifier = chunk,
+                             usgsPCode = c("00060", "00061", "00059"),
+                             dataProfile = "basicphyschem") %>%
+        mutate(across(everything(), as.character))
+    }) %>%
+    bind_rows()
+})
+samples <- if (nrow(samples) > 0) {
+  samples %>%
+    transmute(monitoring_location_id = Location_Identifier,
+              date = as.Date(Activity_StartDate),
+              value = as.numeric(Result_Measure), unit = Result_MeasureUnit,
+              estimated = FALSE, source = "Water-quality sample")
+} else {
+  field[0, ]
+}
+
+daily <- cached(sprintf("daily_q_%s.rds", ids_hash), function() {
+  read_waterdata_daily(monitoring_location_id = ids, parameter_code = "00060",
+                       statistic_id = "00003")
+})
+# read_waterdata_daily() returns an empty table when no spring is gaged
+daily <- if (nrow(daily) > 0) {
+  daily %>%
+    st_drop_geometry() %>%
+    transmute(monitoring_location_id, date = as.Date(time), value,
+              unit = unit_of_measure, estimated = FALSE, source = "Daily mean")
+} else {
+  field[0, ]
+}
+
+q <- bind_rows(field, samples, daily) %>%
+  filter(!is.na(value))
+# every unit must have a conversion factor
+stopifnot(all(q$unit %in% names(TO_LPS)))
+
+q <- q %>%
+  # a sample and a field measurement on the same day are usually the same
+  # visit; keep the field measurement
+  arrange(monitoring_location_id, date, source) %>%
+  distinct(monitoring_location_id, date, .keep_all = TRUE) %>%
+  mutate(q_lps = value * TO_LPS[unit]) %>%
+  left_join(springs %>%
+              st_drop_geometry() %>%
+              select(monitoring_location_id, name = monitoring_location_name,
+                     state = state_name, aquifer_code, selected_by,
+                     dist_outcrop_km),
+            by = "monitoring_location_id")
+
+q %>% count(state, source, name = "values")
+```
+
+### Summary by spring
+
+```{r summary}
+q_summary <- q %>%
+  group_by(monitoring_location_id, name, state, aquifer_code, selected_by,
+           dist_outcrop_km) %>%
+  summarise(
+    n = n(),
+    n_field = sum(source == "Field measurement"),
+    n_sample = sum(source == "Water-quality sample"),
+    n_daily = sum(source == "Daily mean"),
+    first = min(date),
+    last = max(date),
+    q_min_lps = min(q_lps),
+    q_median_lps = median(q_lps),
+    q_max_lps = max(q_lps),
+    .groups = "drop"
+  ) %>%
+  arrange(desc(n))
+
+write_csv(q_summary, file.path(CACHE, "navajo_spring_discharge_summary.csv"))
+write_csv(q, file.path(CACHE, "navajo_spring_discharge_values.csv"))
+
+q_summary %>%
+  count(state, name = "springs with discharge")
+
+# the springs with the most values
+q_summary %>%
+  filter(n >= params$min_meas_plot) %>%
+  mutate(across(starts_with("q_"), ~ signif(.x, 3)),
+         dist_outcrop_km = round(dist_outcrop_km, 2)) %>%
+  select(-monitoring_location_id) %>%
+  knitr::kable()
+```
+
+`r nrow(q_summary)` of the `r nrow(springs)` selected springs have at least one
+discharge value; the full table is written to
+`navajo_spring_discharge_summary.csv` in the cache folder, and every value to
+`navajo_spring_discharge_values.csv`.
+
+## Map
+
+```{r map, fig.height = 8}
+spring_pts <- springs %>%
+  left_join(q_summary %>% select(monitoring_location_id, n, q_median_lps),
+            by = "monitoring_location_id") %>%
+  mutate(has_q = !is.na(n)) %>%
+  arrange(n)   # springs with many values drawn on top
+
+# frame the map on the selected springs rather than the whole of the states
+bb <- st_bbox(st_buffer(st_union(springs), 20000))
+
+ggplot() +
+  geom_sf(data = states, fill = "grey97", color = "grey40") +
+  extent_layers +
+  geom_sf(data = navajo_outcrop, fill = "#e8b48a", color = NA) +
+  # springs without discharge data as small grey points
+  geom_sf(data = filter(spring_pts, !has_q), color = "grey55", size = 0.5) +
+  geom_sf(data = filter(spring_pts, has_q),
+          aes(fill = q_median_lps, size = n), shape = 21, stroke = 0.25) +
+  scale_fill_viridis_c(trans = "log10", name = "Median discharge (L/s)",
+                       labels = scales::label_number(drop0trailing = TRUE),
+                       na.value = "white") +
+  scale_size_area(max_size = 5, name = "Values") +
+  context_layers +
+  state_labels(bb[c("xmin", "xmax")], bb[c("ymin", "ymax")]) +
+  coord_sf(xlim = bb[c("xmin", "xmax")], ylim = bb[c("ymin", "ymax")]) +
+  labs(title = "USGS springs in or near the Navajo Sandstone",
+       subtitle = paste("Tan: Glen Canyon Group on the state geologic maps.",
+                        "Grey: springs without discharge data.",
+                        "White: median discharge zero.")) +
+  theme_paper(9)
+```
+
+
+```{r mapview_navajo}
+mapviewOptions(basemaps = c("OpenStreetMap", "Esri.WorldImagery", "OpenTopoMap", "Stadia.AlidadeSmooth"))
+
+mapview(states,
+        col.regions = "gray") +
+  mapview(navajo_outcrop,
+          col.regions = "#e8b48a") +
+  # orientation: Zion National Park and the Hurricane fault
+  mapview(zion, col.regions = "#1b7837", alpha.regions = 0.1,
+          layer.name = "Zion NP") +
+  mapview(hurricane, color = "#b2182b", layer.name = "Hurricane fault") +
+  mapview(sevier, color = "#d95f02", layer.name = "Sevier fault") +
+  mapview(spring_pts,
+          zcol = "q_median_lps")
+
+
+
+```
+
+## Discharge over time
+
+Springs with at least `r params$min_meas_plot` values. The y axis is log scale,
+so zero discharge (dry, or estimated zero) is drawn as a cross at the bottom of
+each panel.
+
+```{r timeseries, fig.height = 11}
+plot_ids <- q_summary %>%
+  filter(n >= params$min_meas_plot) %>%
+  pull(monitoring_location_id)
+
+q_plot <- q %>%
+  filter(monitoring_location_id %in% plot_ids) %>%
+  # short panel titles: name, state and site number
+  mutate(panel = str_c(str_trunc(name, 32), "\n", state, ", ",
+                       str_remove(monitoring_location_id, "USGS-")))
+
+# zeros are drawn at half the smallest non-zero value
+q_floor <- q_plot %>%
+  filter(q_lps > 0) %>%
+  summarise(floor = min(q_lps) / 2) %>%
+  pull(floor)
+
+ggplot(q_plot, aes(date, pmax(q_lps, q_floor))) +
+  geom_line(data = filter(q_plot, source == "Daily mean"),
+            color = "#3a8fa0", linewidth = 0.3) +
+  geom_point(data = filter(q_plot, source != "Daily mean"),
+             aes(shape = q_lps == 0, color = source), size = 1.2) +
+  scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 4),
+                     labels = c(`FALSE` = "Flowing", `TRUE` = "Zero"),
+                     name = NULL) +
+  scale_color_manual(values = c("Field measurement" = "black",
+                                "Water-quality sample" = "#d06f2e"),
+                     name = NULL) +
+  scale_y_log10(labels = scales::label_number(drop0trailing = TRUE)) +
+  facet_wrap(~ panel, scales = "free_y", ncol = 3) +
+  labs(x = NULL, y = "Discharge (L/s)",
+       title = "Spring discharge, USGS measurements") +
+  theme_paper(8) +
+  theme(strip.text = element_text(size = 6.5), legend.position = "top")
+```
+
+## Map with time-series callouts
+
+The same springs as above, on a map with each discharge record drawn beside it
+and joined to the spring by a leader line. Black: field measurements; orange:
+water-quality samples; crosses: zero flow. All panels share the same time axis.
+
+```{r callout-map, fig.width = 13, fig.height = 9}
+# springs with a time series, as plain x/y in map units (m, Albers)
+ts_pts <- springs %>%
+  filter(monitoring_location_id %in% plot_ids) %>%
+  mutate(x = st_coordinates(.)[, 1], y = st_coordinates(.)[, 2]) %>%
+  st_drop_geometry() %>%
+  select(monitoring_location_id, name = monitoring_location_name,
+         state = state_name, x, y)
+
+# map frame: the time-series springs and the outcrop, plus a margin
+bb_map <- st_bbox(st_buffer(
+  st_union(st_union(st_as_sf(ts_pts, coords = c("x", "y"), crs = ALBERS)),
+           navajo_outcrop),
+  30000))
+map_w <- bb_map[["xmax"]] - bb_map[["xmin"]]
+map_h <- bb_map[["ymax"]] - bb_map[["ymin"]]
+
+# Callout layout: panels sit in a column left and a column right of the map.
+# Springs are taken from north to south and dealt alternately to the left and
+# right column, so each panel sits at about the height of its spring and the
+# leader lines stay short.
+INSET_W <- 0.75 * map_w   # panel width, in map units
+PAD <- 0.04 * map_w       # gap between the map frame and the panels
+layout <- ts_pts %>%
+  arrange(desc(y)) %>%
+  mutate(
+    num = row_number(),   # spring number, north to south
+    side = if_else(num %% 2 == 1, "left", "right"),
+    slot = ceiling(num / 2),   # row of the panel within its column
+
+    slot_h = map_h / max(slot),
+    ymax = bb_map[["ymax"]] - (slot - 1) * slot_h - 0.04 * slot_h,
+    ymin = ymax - 0.92 * slot_h,
+    xmin = if_else(side == "left", bb_map[["xmin"]] - PAD - INSET_W,
+                   bb_map[["xmax"]] + PAD),
+    xmax = xmin + INSET_W,
+    # leader line ends at the middle of the panel edge facing the map
+    x_end = if_else(side == "left", xmax, xmin),
+    y_end = (ymin + ymax) / 2
+  )
+
+# one shared time axis for every panel
+date_lims <- range(filter(q, monitoring_location_id %in% plot_ids)$date)
+
+# Small discharge plot for one spring
+inset_plot <- function(id, title) {
+  d <- q %>% filter(monitoring_location_id == id)
+  # zeros drawn at half the smallest flow of this spring (log axis)
+  floor_lps <- if (any(d$q_lps > 0)) min(d$q_lps[d$q_lps > 0]) / 2 else 0.001
+  ggplot(d, aes(date, pmax(q_lps, floor_lps))) +
+    geom_line(data = filter(d, source == "Daily mean"), color = "#3a8fa0",
+              linewidth = 0.3) +
+    geom_point(data = filter(d, source != "Daily mean"),
+               aes(shape = q_lps == 0, color = source), size = 1) +
+    scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 4), guide = "none") +
+    scale_color_manual(values = c("Field measurement" = "black",
+                                  "Water-quality sample" = "#d06f2e"),
+                       guide = "none") +
+    scale_y_log10(labels = scales::label_number(drop0trailing = TRUE)) +
+    #scale_x_date(limits = date_lims) +
+    labs(title = title, x = NULL, y = "L/s") +
+    theme_paper(6.5) +
+    theme(plot.title = element_text(size = 7, face = "bold"),
+          plot.background = element_rect(fill = "white", color = "grey50",
+                                         linewidth = 0.3),
+          plot.margin = margin(3, 5, 2, 2))
+}
+
+# each panel becomes an annotation placed at its slot in map coordinates
+insets <- layout %>%
+  mutate(title = str_c(num, "  ", str_trunc(name, 30), " (", state, ")")) %>%
+  pmap(function(monitoring_location_id, title, xmin, xmax, ymin, ymax, ...) {
+    annotation_custom(ggplotGrob(inset_plot(monitoring_location_id, title)),
+                      xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax)
+  })
+
+ggplot() +
+  geom_sf(data = states, fill = "grey97", color = "grey40") +
+  extent_layers +
+  geom_sf(data = navajo_outcrop, fill = "#e8b48a", color = NA) +
+  # the other selected springs, for context
+  geom_sf(data = springs, color = "grey60", size = 0.3) +
+  geom_segment(data = layout, aes(x, y, xend = x_end, yend = y_end),
+               color = "grey30", linewidth = 0.3) +
+  geom_point(data = layout, aes(x, y), shape = 21, fill = "#2060cc",
+             color = "white", size = 2.5, stroke = 0.4) +
+  ggrepel::geom_text_repel(data = layout, aes(x, y, label = num), size = 3,
+                           fontface = "bold", min.segment.length = Inf,
+                           box.padding = 0.25, seed = 1) +
+  insets +
+  context_layers +
+  state_labels(bb_map[c("xmin", "xmax")], bb_map[c("ymin", "ymax")]) +
+  coord_sf(crs = ALBERS, datum = NA, expand = FALSE,
+           xlim = c(min(layout$xmin), max(layout$xmax)),
+           ylim = c(bb_map[["ymin"]], bb_map[["ymax"]])) +
+  labs(x = NULL, y = NULL,
+       title = "Springs with repeated discharge measurements",
+       subtitle = "Tan: Glen Canyon Group outcrop. Grey: other selected springs.") +
+  theme_void(base_size = 9) +
+  theme(plot.background = element_rect(fill = "white", color = NA))
+```
+
+## Discharge distribution
+
+All springs with discharge, by state and by how they were selected.
+
+```{r distribution, fig.height = 5}
+q_summary %>%
+  filter(q_median_lps > 0) %>%
+  ggplot(aes(q_median_lps, state)) +
+  geom_boxplot(outlier.shape = NA, fill = "grey92", linewidth = 0.3) +
+  geom_jitter(aes(color = selected_by), height = 0.2, size = 0.8,
+              alpha = 0.7) +
+  scale_x_log10(labels = scales::label_number(drop0trailing = TRUE)) +
+  scale_color_manual(values = c("Aquifer code and outcrop" = "#2060cc",
+                                "Aquifer code" = "#7a1fa2",
+                                "Near outcrop" = "grey45",
+                                "Near outcrop, other aquifer" = "#d06f2e"),
+                     name = "Selected by") +
+  labs(x = "Median discharge per spring (L/s), zeros omitted", y = NULL,
+       title = "Spring discharge by state") +
+  theme_paper(8)
+```
+
+# Groundwater levels in the Navajo aquifer
+
+## Wells
+
+Wells are selected only by their NWIS aquifer code (`r str_c("\x60", NAVAJO_AQUIFER, "\x60", collapse = ", ")`).
+The Navajo is buried far beyond its outcrop (under Black Mesa, the Kaiparowits
+Plateau and the Uinta Basin margin), so distance to the outcrop is not used to
+select wells. It is only used to drop sites that are clearly miscoded, more
+than `r params$well_max_km` km from any outcrop.
+
+```{r wells}
+# Navajo-coded wells, read in the inferred-extent section above
+wells <- wells_sites %>%
+  mutate(dist_outcrop_km = as.numeric(st_distance(., navajo_outcrop)) / 1000)
+
+# wells dropped as miscoded
+wells %>%
+  st_drop_geometry() %>%
+  filter(dist_outcrop_km > params$well_max_km) %>%
+  select(monitoring_location_id, monitoring_location_name, state_name,
+         aquifer_code, dist_outcrop_km) %>%
+  knitr::kable(digits = 0)
+
+wells <- wells %>% filter(dist_outcrop_km <= params$well_max_km)
+
+wells %>%
+  st_drop_geometry() %>%
+  count(state_name, aquifer_code, name = "wells")
+```
+
+## Water levels
+
+USGS field measurements (`read_waterdata_field_measurements`) report each
+visit as depth to water below land surface (parameter 72019) and as head above
+a datum (62610 for NGVD29, 62611 for NAVD88). Heads below are NAVD88 (62611),
+so wells surveyed on the two datums are comparable. Hydrographs use depth to
+water, which is also what the daily records (`read_waterdata_daily`,
+parameter 72019, daily mean) report for continuously monitored wells. All
+values are converted from feet to metres.
+
+```{r water-levels}
+well_ids <- wells$monitoring_location_id
+# cache names carry a hash of the well list, so a new selection refetches
+wells_hash <- rlang::hash(well_ids)
+
+wl_field <- cached(sprintf("wl_field_%s.rds", wells_hash), function() {
+  read_waterdata_field_measurements(monitoring_location_id = well_ids,
+                                    parameter_code = c("72019", "62611"))
+}) %>%
+  st_drop_geometry() %>%
+  filter(!is.na(value))
+stopifnot(all(wl_field$unit_of_measure == "ft"))
+wl_field <- wl_field %>%
+  transmute(monitoring_location_id, date = as.Date(time), parameter_code,
+            value_m = value * FT_TO_M)
+
+wl_daily <- cached(sprintf("wl_daily_%s.rds", wells_hash), function() {
+  read_waterdata_daily(monitoring_location_id = well_ids,
+                       parameter_code = "72019", statistic_id = "00003")
+})
+wl_daily <- if (nrow(wl_daily) > 0) {
+  wl_daily <- st_drop_geometry(wl_daily) %>% filter(!is.na(value))
+  stopifnot(all(wl_daily$unit_of_measure == "ft"))
+  wl_daily %>%
+    transmute(monitoring_location_id, date = as.Date(time),
+              dtw_m = value * FT_TO_M, source = "Daily mean")
+} else {
+  tibble(monitoring_location_id = character(), date = as.Date(character()),
+         dtw_m = numeric(), source = character())
+}
+
+# depth to water below land surface, for the hydrographs
+dtw <- wl_field %>%
+  filter(parameter_code == "72019") %>%
+  transmute(monitoring_location_id, date, dtw_m = value_m,
+            source = "Field measurement") %>%
+  bind_rows(wl_daily)
+
+dtw %>% count(source, wells = n_distinct(monitoring_location_id),
+              name = "values")
+```
+
+## Head at each well
+
+One head per well: the median of its NAVD88 heads over the whole record. The
+range of heads at each well is kept to show how much a single value hides
+(pumping, for example around the Black Mesa well fields, has lowered some
+wells by tens of metres).
+
+```{r heads}
+heads <- wells %>%
+  select(monitoring_location_id, name = monitoring_location_name,
+         state = state_name, aquifer_code, aquifer_type_code,
+         well_depth_ft = well_constructed_depth, dist_outcrop_km) %>%
+  inner_join(
+    wl_field %>%
+      filter(parameter_code == "62611") %>%
+      group_by(monitoring_location_id) %>%
+      summarise(n_levels = n(), first = min(date), last = max(date),
+                head_m = median(value_m),
+                head_range_m = max(value_m) - min(value_m), .groups = "drop"),
+    by = "monitoring_location_id"
+  )
+
+heads %>%
+  st_drop_geometry() %>%
+  group_by(state) %>%
+  summarise(wells = n(), head_min_m = min(head_m),
+            head_median_m = median(head_m), head_max_m = max(head_m),
+            median_range_m = median(head_range_m)) %>%
+  knitr::kable(digits = 0)
+
+# head table with coordinates, for use elsewhere
+heads %>%
+  st_transform(4326) %>%
+  mutate(longitude = st_coordinates(.)[, 1],
+         latitude = st_coordinates(.)[, 2]) %>%
+  st_drop_geometry() %>%
+  write_csv(file.path(CACHE, "navajo_well_heads.csv"))
+```
+
+## Head points
+
+```{r head-map, fig.height = 8}
+bb_heads <- st_bbox(st_buffer(st_union(heads), 30000))
+
+ggplot() +
+  geom_sf(data = states, fill = "grey97", color = "grey40") +
+  extent_layers +
+  geom_sf(data = navajo_outcrop, fill = "#e8b48a", color = NA) +
+  geom_sf(data = arrange(heads, n_levels), aes(fill = head_m), shape = 21,
+          size = 1.6, stroke = 0.2) +
+  scale_fill_viridis_c(name = "Head (m, NAVD88)",
+                       labels = scales::label_comma()) +
+  context_layers +
+  state_labels(bb_heads[c("xmin", "xmax")], bb_heads[c("ymin", "ymax")]) +
+  coord_sf(xlim = bb_heads[c("xmin", "xmax")],
+           ylim = bb_heads[c("ymin", "ymax")]) +
+  labs(title = "Median head in Navajo aquifer wells",
+       subtitle = "Tan: Glen Canyon Group outcrop on the state geologic maps.") +
+  theme_paper(9)
+```
+
+## Spring heads
+
+A spring discharging from the Navajo marks a point where the water table meets
+the land surface, so its elevation is a head, as for the spring emergence
+points used for Zion (script 11). Springs NWIS codes to the Navajo aquifer are
+used here; springs only near the outcrop are not, because many of them drain
+other units.
+
+Elevations come from the USGS 3D Elevation Program point query service (EPQS,
+1/3 arc-second DEM, NAVD88, the same datum as the well heads), queried once per
+spring and cached. Spring coordinates in NWIS are often rounded (to 1, 5, 10
+seconds or 1 minute), and springs sit at the foot of cliffs, where a few
+hundred metres of position error can mean a large elevation error. A spring is
+therefore used only if:
+
+- its location is better than ±1 minute (about 1.8 km);
+- it is within `r params$well_max_km` km of the outcrop (as for the wells);
+- the 3DEP elevation and the independent NWIS altitude (mostly read from
+  topographic maps, NGVD29) agree within `r params$spring_elev_tol_m` m.
+
+```{r spring-heads}
+# Elevation (m, NAVD88) of one point from the USGS EPQS; NA if the query fails
+# or the point has no data (EPQS returns a large negative value)
+epqs_elevation <- function(lon, lat) {
+  url <- sprintf(str_c("https://epqs.nationalmap.gov/v1/json?x=%.6f&y=%.6f",
+                       "&wkid=4326&units=Meters&includeDate=false"), lon, lat)
+  value <- possibly(~ as.numeric(jsonlite::fromJSON(url)$value),
+                    otherwise = NA_real_)()
+  if (is.na(value) || value < -1000) NA_real_ else value
+}
+
+coded_springs <- springs_all %>%
+  filter(navajo_coded) %>%
+  mutate(dist_outcrop_km = as.numeric(st_distance(., navajo_outcrop)) / 1000)
+
+# one query per spring (a few minutes on the first knit), cached by site list
+spring_elev <- cached(
+  sprintf("epqs_spring_elev_%s.rds",
+          rlang::hash(coded_springs$monitoring_location_id)),
+  function() {
+    coded_springs %>%
+      st_transform(4326) %>%
+      transmute(monitoring_location_id,
+                lon = st_coordinates(.)[, 1], lat = st_coordinates(.)[, 2]) %>%
+      st_drop_geometry() %>%
+      mutate(elev_3dep_m = map2_dbl(lon, lat, epqs_elevation))
+  })
+
+spring_heads_all <- coded_springs %>%
+  left_join(spring_elev %>% select(monitoring_location_id, elev_3dep_m),
+            by = "monitoring_location_id") %>%
+  mutate(
+    elev_nwis_m = as.numeric(altitude) * FT_TO_M,
+    elev_diff_m = elev_3dep_m - elev_nwis_m,
+    status = case_when(
+      dist_outcrop_km > params$well_max_km ~ "Far from outcrop (miscoded)",
+      horizontal_positional_accuracy == "Accurate to + or - 1 min." ~
+        "Location only to 1 minute",
+      is.na(elev_3dep_m) ~ "No 3DEP elevation",
+      is.na(elev_nwis_m) ~ "No NWIS altitude to check against",
+      abs(elev_diff_m) > params$spring_elev_tol_m ~
+        sprintf("3DEP and NWIS differ by > %d m", params$spring_elev_tol_m),
+      TRUE ~ "Used"
+    )
+  )
+
+spring_heads_all %>%
+  st_drop_geometry() %>%
+  count(status, name = "springs")
+
+# how well the two elevations agree for the springs that pass
+spring_heads_all %>%
+  st_drop_geometry() %>%
+  filter(!is.na(elev_diff_m)) %>%
+  summarise(springs = n(),
+            median_abs_diff_m = median(abs(elev_diff_m)),
+            p90_abs_diff_m = quantile(abs(elev_diff_m), 0.9)) %>%
+  knitr::kable(digits = 1)
+
+spring_heads <- spring_heads_all %>%
+  filter(status == "Used") %>%
+  transmute(monitoring_location_id, name = monitoring_location_name,
+            state = state_name, head_m = elev_3dep_m)
+```
+
+### Zion Canyon springs (this study)
+
+None of the Zion Canyon springs is coded to the Navajo aquifer in NWIS, so the
+heads used for the Zion water-level map in the paper are added here. They come
+from `spring_heads.csv`, written by `paper/scripts/11_water_levels_flowpaths.R`
+(run that script first):
+
+- spring emergence points picked on Google Earth imagery, with their Google
+  Earth elevations (the three perched "Upper Spring Emergence" points, 660-700
+  m above the river, are already left out by script 11);
+- sampled springs with no emergence point within 150 m (Echo Canyon, Larry's
+  Grotto, Weeping Rock), with 8-m DEM elevations.
+
+The river point at the Navajo-Kayenta contact in the same file is not used.
+These points were checked by hand in script 11, so they do not go through the
+automatic tests above; how they compare with the wells-only surface is shown
+below the contour map.
+
+```{r zion-heads}
+zion_heads_path <- file.path(DER, "spring_heads.csv")
+stopifnot(file.exists(zion_heads_path))   # run script 11 first
+
+# hard-coded: the two point sources of script 11 that are springs
+ZION_SOURCES <- c("Emergence point (Google Earth elevation)",
+                  "Sampled spring (8-m DEM elevation)")
+
+zion_heads <- read_csv(zion_heads_path, show_col_types = FALSE) %>%
+  filter(source %in% ZION_SOURCES) %>%
+  # script 11 works in UTM zone 12N
+  st_as_sf(coords = c("utm_x", "utm_y"), crs = UTM) %>%
+  st_transform(ALBERS) %>%
+  mutate(monitoring_location_id = str_c("ZION-", row_number()),
+         state = "Utah") %>%
+  select(monitoring_location_id, name, state, head_m, source)
+
+zion_heads %>%
+  st_drop_geometry() %>%
+  count(source, name = "points")
+```
+
+## Head contours
+
+A thin-plate smoothing spline (`mgcv::gam`, as in script 11 for Zion) is fitted
+to the well and spring heads and predicted on a 5-km grid. The points fall in
+separate clusters (Black Mesa, the Utah plateaus around Canyonlands and Glen
+Canyon, St George to Kanab and Zion, the Uinta Basin margin), with 50-150 km
+between clusters and uplifts where the Navajo is eroded or deeply buried. A
+single surface across those gaps would be an extrapolation, so the contours
+are drawn only within `r params$contour_mask_km` km of a well or spring. Even
+there the surface is regional: it smooths across faults (the Hurricane fault
+among them) and pumping centres, and mixes heads from unconfined and confined
+parts of the aquifer.
+
+Springs are checked against a surface fitted to the wells alone first. Where a
+well is within `r params$contour_mask_km` km, a spring more than
+`r params$perched_tol_m` m above that surface probably drains a perched or
+local system (like the upper emergence points above Zion Canyon) and is not
+used.
+
+```{r contours, fig.height = 9}
+SPLINE_K <- 150   # basis size; the fit is penalized, so this is an upper limit
+GRID_KM <- 5      # prediction grid spacing
+CONTOUR_M <- 100  # contour interval
+
+# Smoothing spline of head on position, fitted in km so the coordinates are
+# of similar size to the head
+fit_heads <- function(pts) {
+  xy <- pts %>%
+    mutate(x = st_coordinates(.)[, 1] / 1000,
+           y = st_coordinates(.)[, 2] / 1000) %>%
+    st_drop_geometry()
+  mgcv::gam(head_m ~ s(x, y, k = SPLINE_K), data = xy, method = "REML")
+}
+# Predicted head (m) at a set of x, y coordinates in m (Albers)
+predict_heads <- function(fit, x, y) {
+  as.vector(predict(fit, newdata = tibble(x = x / 1000, y = y / 1000)))
+}
+# Distance (km) from each point of `a` to the nearest point of `b`
+nearest_km <- function(a, b) {
+  as.numeric(st_distance(a, b[st_nearest_feature(a, b), ],
+                         by_element = TRUE)) / 1000
+}
+
+# 1. Wells only, the reference for the perched-spring check
+fit_wells <- fit_heads(heads)
+
+spring_check <- spring_heads %>%
+  mutate(
+    near_well_km = nearest_km(., heads),
+    wells_surface_m = predict_heads(fit_wells, st_coordinates(.)[, 1],
+                                    st_coordinates(.)[, 2]),
+    above_wells_m = head_m - wells_surface_m,
+    perched = near_well_km <= params$contour_mask_km &
+      above_wells_m > params$perched_tol_m
+  )
+
+# springs near wells: how far they sit above or below the wells-only surface
+spring_check %>%
+  st_drop_geometry() %>%
+  filter(near_well_km <= params$contour_mask_km) %>%
+  summarise(springs = n(), median_m = median(above_wells_m),
+            p10_m = quantile(above_wells_m, 0.1),
+            p90_m = quantile(above_wells_m, 0.9),
+            perched = sum(perched)) %>%
+  knitr::kable(digits = 0)
+
+# the springs treated as perched
+spring_check %>%
+  st_drop_geometry() %>%
+  filter(perched) %>%
+  select(name, state, head_m, wells_surface_m, above_wells_m, near_well_km) %>%
+  arrange(desc(above_wells_m)) %>%
+  knitr::kable(digits = 0)
+
+# 2. Wells and springs together: the surface that is contoured
+head_pts <- bind_rows(
+  heads %>% transmute(monitoring_location_id, name, state, head_m,
+                      type = "Well"),
+  spring_check %>%
+    filter(!perched) %>%
+    transmute(monitoring_location_id, name, state, head_m, type = "Spring"),
+  zion_heads %>%
+    transmute(monitoring_location_id, name, state, head_m,
+              type = "Zion spring (this study)")
+)
+fit <- fit_heads(head_pts)
+
+# misfit by point type and state
+head_pts %>%
+  st_drop_geometry() %>%
+  mutate(resid_m = residuals(fit)) %>%
+  group_by(type, state) %>%
+  summarise(points = n(), rmse_m = sqrt(mean(resid_m^2)),
+            max_abs_m = max(abs(resid_m)), .groups = "drop") %>%
+  knitr::kable(digits = 0)
+
+# head table of every point used, for use elsewhere
+head_pts %>%
+  st_transform(4326) %>%
+  mutate(longitude = st_coordinates(.)[, 1],
+         latitude = st_coordinates(.)[, 2]) %>%
+  st_drop_geometry() %>%
+  write_csv(file.path(CACHE, "navajo_head_points.csv"))
+
+# prediction grid over all head points, with the distance to the nearest
+# point (for the mask) and to the nearest well (for the comparison below)
+bb_grid <- st_bbox(st_buffer(st_union(head_pts),
+                             params$contour_mask_km * 1000))
+grid <- expand_grid(
+  x = seq(bb_grid[["xmin"]], bb_grid[["xmax"]], by = GRID_KM * 1000),
+  y = seq(bb_grid[["ymin"]], bb_grid[["ymax"]], by = GRID_KM * 1000)
+)
+grid_sf <- st_as_sf(grid, coords = c("x", "y"), crs = ALBERS)
+grid <- grid %>%
+  mutate(
+    near_point_km = nearest_km(grid_sf, head_pts),
+    near_well_km = nearest_km(grid_sf, heads),
+    # blank each surface away from the points it was fitted to
+    head_m = if_else(near_point_km <= params$contour_mask_km,
+                     predict_heads(fit, x, y), NA_real_),
+    head_wells_m = if_else(near_well_km <= params$contour_mask_km,
+                           predict_heads(fit_wells, x, y), NA_real_)
+  )
+
+head_r <- terra::rast(grid %>% select(x, y, head_m), type = "xyz",
+                      crs = "EPSG:5070")
+levels_m <- seq(floor(min(grid$head_m, na.rm = TRUE) / CONTOUR_M) * CONTOUR_M,
+                ceiling(max(grid$head_m, na.rm = TRUE) / CONTOUR_M) * CONTOUR_M,
+                by = CONTOUR_M)
+contours <- terra::as.contour(head_r, levels = levels_m) %>%
+  st_as_sf() %>%
+  # cast to MULTILINESTRING first, or LINESTRING keeps only the first part
+  st_cast("MULTILINESTRING") %>%
+  st_cast("LINESTRING") %>%
+  mutate(len_km = as.numeric(st_length(.)) / 1000) %>%
+  filter(len_km >= 5)   # drop slivers at the edge of the mask
+
+# one label per contour level, at the middle of its longest piece
+contour_labels <- contours %>%
+  group_by(level) %>%
+  slice_max(len_km, n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  mutate(geometry = st_line_sample(geometry, sample = 0.5)) %>%
+  st_cast("POINT")
+
+ggplot() +
+  geom_sf(data = states, fill = "grey97", color = "grey40") +
+  extent_layers +
+  geom_raster(data = filter(grid, !is.na(head_m)),
+              aes(x, y, fill = head_m), alpha = 0.85) +
+  geom_sf(data = navajo_outcrop, fill = NA, color = "#a0663a",
+          linewidth = 0.15) +
+  geom_sf(data = contours, linewidth = 0.3) +
+  geom_sf_label(data = contour_labels, aes(label = scales::comma(level)),
+                size = 2, label.size = 0, label.padding = unit(0.05, "lines"),
+                fill = alpha("white", 0.8)) +
+  geom_sf(data = head_pts, aes(shape = type), size = 0.7, fill = "white",
+          stroke = 0.3) +
+  scale_shape_manual(values = c(Well = 16, Spring = 24,
+                                "Zion spring (this study)" = 23),
+                     name = NULL) +
+  scale_fill_viridis_c(name = "Head (m, NAVD88)",
+                       labels = scales::label_comma()) +
+  context_layers +
+  state_labels(bb_heads[c("xmin", "xmax")], bb_heads[c("ymin", "ymax")]) +
+  coord_sf(xlim = bb_heads[c("xmin", "xmax")],
+           ylim = bb_heads[c("ymin", "ymax")]) +
+  labs(x = NULL, y = NULL,
+       title = sprintf("Navajo aquifer head, %d-m contours", CONTOUR_M),
+       subtitle = sprintf(
+         "Smoothing spline through %d wells, %d NWIS springs and %d Zion springs, shown within %d km of a point. Brown outline: outcrop.",
+         sum(head_pts$type == "Well"), sum(head_pts$type == "Spring"),
+         sum(head_pts$type == "Zion spring (this study)"),
+         params$contour_mask_km)) +
+  theme_paper(9)
+```
+
+### Zion Canyon close-up
+
+The same surface, predicted on a 250-m grid around Zion Canyon with 50-m
+contours. The table compares each Zion spring with the surface fitted to the
+wells alone (where a well is within `r params$contour_mask_km` km) and with the
+final surface.
+
+```{r zion-closeup, fig.height = 7}
+ZOOM_KM <- 25        # half-width of the close-up around the Zion springs
+ZOOM_GRID_M <- 250   # finer grid for the close-up
+ZOOM_CONTOUR_M <- 50
+
+# Zion springs against the wells-only surface and the final surface
+zion_heads %>%
+  mutate(
+    near_well_km = nearest_km(., heads),
+    wells_surface_m = predict_heads(fit_wells, st_coordinates(.)[, 1],
+                                    st_coordinates(.)[, 2]),
+    final_surface_m = predict_heads(fit, st_coordinates(.)[, 1],
+                                    st_coordinates(.)[, 2]),
+    above_wells_m = if_else(near_well_km <= params$contour_mask_km,
+                            head_m - wells_surface_m, NA_real_),
+    resid_final_m = head_m - final_surface_m
+  ) %>%
+  st_drop_geometry() %>%
+  select(name, head_m, near_well_km, above_wells_m, resid_final_m) %>%
+  knitr::kable(digits = 0)
+
+# close-up frame centred on the Zion springs
+zc <- st_coordinates(st_centroid(st_union(zion_heads)))
+zoom_grid <- expand_grid(
+  x = seq(zc[1] - ZOOM_KM * 1000, zc[1] + ZOOM_KM * 1000, by = ZOOM_GRID_M),
+  y = seq(zc[2] - ZOOM_KM * 1000, zc[2] + ZOOM_KM * 1000, by = ZOOM_GRID_M)
+)
+zoom_grid <- zoom_grid %>%
+  mutate(
+    near_point_km = nearest_km(st_as_sf(zoom_grid, coords = c("x", "y"),
+                                        crs = ALBERS), head_pts),
+    head_m = if_else(near_point_km <= params$contour_mask_km,
+                     predict_heads(fit, x, y), NA_real_)
+  )
+zoom_r <- terra::rast(zoom_grid %>% select(x, y, head_m), type = "xyz",
+                      crs = "EPSG:5070")
+zoom_levels <- seq(
+  floor(min(zoom_grid$head_m, na.rm = TRUE) / ZOOM_CONTOUR_M) * ZOOM_CONTOUR_M,
+  ceiling(max(zoom_grid$head_m, na.rm = TRUE) / ZOOM_CONTOUR_M) * ZOOM_CONTOUR_M,
+  by = ZOOM_CONTOUR_M)
+zoom_contours <- terra::as.contour(zoom_r, levels = zoom_levels) %>%
+  st_as_sf() %>%
+  st_cast("MULTILINESTRING") %>%
+  st_cast("LINESTRING")
+zoom_labels <- zoom_contours %>%
+  mutate(len = as.numeric(st_length(.))) %>%
+  group_by(level) %>%
+  slice_max(len, n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  mutate(geometry = st_line_sample(geometry, sample = 0.5)) %>%
+  st_cast("POINT")
+
+ggplot() +
+  geom_raster(data = filter(zoom_grid, !is.na(head_m)),
+              aes(x, y, fill = head_m), alpha = 0.85) +
+  geom_sf(data = navajo_outcrop, fill = NA, color = "#a0663a",
+          linewidth = 0.15) +
+  geom_sf(data = zion, fill = NA, color = "#1b7837", linewidth = 0.6) +
+  geom_sf(data = hurricane, color = "#b2182b", linewidth = 0.5) +
+  geom_sf(data = zoom_contours, linewidth = 0.3) +
+  geom_sf_label(data = zoom_labels, aes(label = scales::comma(level)),
+                size = 2, label.size = 0, label.padding = unit(0.05, "lines"),
+                fill = alpha("white", 0.8)) +
+  geom_sf(data = head_pts, aes(shape = type), size = 1.4, fill = "white",
+          stroke = 0.4) +
+  scale_shape_manual(values = c(Well = 16, Spring = 24,
+                                "Zion spring (this study)" = 23),
+                     name = NULL) +
+  scale_fill_viridis_c(name = "Head (m, NAVD88)",
+                       labels = scales::label_comma()) +
+  coord_sf(xlim = zc[1] + c(-1, 1) * ZOOM_KM * 1000,
+           ylim = zc[2] + c(-1, 1) * ZOOM_KM * 1000) +
+  labs(x = NULL, y = NULL,
+       title = sprintf("Zion Canyon area, %d-m contours", ZOOM_CONTOUR_M),
+       subtitle = "Green: Zion NP. Red: Hurricane fault. Brown outline: outcrop.") +
+  theme_paper(9)
+```
+
+### What the springs change
+
+Head from wells and springs minus head from wells alone, where both surfaces
+are defined (within `r params$contour_mask_km` km of a well). Areas reached
+only by springs are left out, because there is no wells-only surface to
+compare against.
+
+```{r spring-effect, fig.height = 8}
+grid %>%
+  filter(!is.na(head_m), !is.na(head_wells_m)) %>%
+  mutate(diff_m = head_m - head_wells_m) %>%
+  ggplot() +
+  geom_sf(data = states, fill = "grey97", color = "grey40") +
+  extent_layers +
+  geom_raster(aes(x, y, fill = diff_m)) +
+  geom_sf(data = filter(head_pts, type == "Spring"), shape = 24,
+          size = 0.8, fill = "white", stroke = 0.3) +
+  # symmetric color limits so zero is white
+  # direction = -1 puts red on positive values (springs raise the surface)
+  scale_fill_distiller(palette = "RdBu", direction = -1,
+                       limits = function(r) c(-1, 1) * max(abs(r)),
+                       name = "Change in head (m)") +
+  context_layers +
+  state_labels(bb_heads[c("xmin", "xmax")], bb_heads[c("ymin", "ymax")]) +
+  coord_sf(xlim = bb_heads[c("xmin", "xmax")],
+           ylim = bb_heads[c("ymin", "ymax")]) +
+  labs(x = NULL, y = NULL,
+       title = "Effect of adding spring heads to the surface",
+       subtitle = "Red: springs raise the surface; blue: they lower it. Triangles: springs used.") +
+  theme_paper(9)
+```
+
+## Exploratory: filling the gaps between head data
+
+Everything in this section is exploratory. The contour map above stops
+`r params$contour_mask_km` km from the data; here the surface is extended to
+fill the gaps between the well and spring clusters south of
+`r params$extrap_max_lat` deg N, with the areas where the Navajo Sandstone is
+absent as hard boundaries.
+
+### Where the Navajo Sandstone is absent
+
+The Navajo is absent wherever older rocks crop out: there it has been eroded
+(uplifts such as the San Rafael Swell, the Monument Upwarp and the Kaibab
+Plateau, and canyons cut through it), so it cannot carry water across those
+areas. Map units older than the Navajo are picked from the age field of the
+state geologic maps: units whose age names only Triassic or older periods
+(Triassic, Permian, Pennsylvanian, Mississippian, Devonian, Silurian,
+Ordovician, Cambrian, Proterozoic, Archean) and no Jurassic or younger one.
+The state maps lump the Kayenta Formation with the Navajo in the Glen Canyon
+Group, so the Kayenta itself cannot be used; in practice the boundary is the
+outcrop of the Chinle and Moenkopi formations and older rocks. Units of mixed
+age that include the Glen Canyon (for example `J@gc`, Glen Canyon Group and
+Chinle, in Colorado) are not counted as absent. Where younger rocks cover the
+Navajo, it is assumed to be present at depth. New Mexico has no Glen Canyon
+unit on its state map and is left out.
+
+```{r navajo-absent, fig.height = 8}
+# units and outcrop from the inferred-extent section above
+older_units %>%
+  count(state, name = "map units older than the Navajo") %>%
+  knitr::kable()
+
+ggplot() +
+  geom_sf(data = states, fill = "grey97", color = "grey40") +
+  extent_layers +
+  geom_sf(data = navajo_absent, fill = "grey35", color = NA) +
+  geom_sf(data = navajo_outcrop, fill = "#e8b48a", color = NA) +
+  geom_sf(data = head_pts, aes(shape = type), size = 0.6, fill = "white",
+          stroke = 0.3) +
+  scale_shape_manual(values = c(Well = 16, Spring = 24,
+                                "Zion spring (this study)" = 23),
+                     name = NULL) +
+  context_layers +
+  state_labels(bb_heads[c("xmin", "xmax")], bb_heads[c("ymin", "ymax")]) +
+  coord_sf(xlim = bb_heads[c("xmin", "xmax")],
+           ylim = bb_heads[c("ymin", "ymax")]) +
+  labs(x = NULL, y = NULL, title = "Where the Navajo Sandstone is absent",
+       subtitle = paste("Dark grey: Triassic and older rocks at the surface",
+                        "(Navajo eroded). Tan: Glen Canyon Group outcrop.")) +
+  theme_paper(9)
+```
+
+### Extrapolated surface
+
+Head points south of `r params$extrap_max_lat` deg N (wells, NWIS springs and
+the Zion springs, as in the contour map) are used. The domain is their convex
+hull, widened by 10 km, but no farther than `r params$extrap_max_km` km from a
+head point (about half the 50-150 km gaps between clusters, so a gap is filled
+from both sides without reaching far beyond the outermost data), within Utah,
+Arizona and Colorado, less the areas where the Navajo is absent. On a 2.5-km grid, a cell is removed if any part of it
+touches an absent area, so even narrow canyons cut through the Navajo stay
+boundaries. The remaining cells fall into separate connected areas; a
+separate smoothing spline is fitted in each area that holds at least
+`r params$extrap_min_points` head points, and predicted only there. No
+information therefore crosses an absent area that fully separates two areas.
+An absent area enclosed within one connected area is still a hole in the map
+but not a barrier to the fit, which sees across it; the surface there is the
+least defensible. The dotted line marks the area within
+`r params$contour_mask_km` km of a data point (the extent of the contour map
+above); everything outside it is extrapolation.
+
+```{r extrapolated-surface, fig.height = 9}
+EXTRAP_GRID_M <- 2500
+HULL_BUFFER_M <- 10000
+
+# head points south of the latitude limit
+extrap_pts <- head_pts %>%
+  filter(st_coordinates(st_transform(., 4326))[, 2] < params$extrap_max_lat)
+
+# domain: buffered convex hull of the points, within extrap_max_km of a
+# point, within the three mapped states
+domain <- st_convex_hull(st_union(extrap_pts)) %>%
+  st_buffer(HULL_BUFFER_M) %>%
+  st_intersection(st_union(st_buffer(extrap_pts,
+                                     params$extrap_max_km * 1000))) %>%
+  st_intersection(st_union(filter(states, NAME %in% c("Utah", "Arizona",
+                                                      "Colorado"))))
+
+# grid: 1 where the Navajo may be present, NA elsewhere
+template <- terra::rast(terra::ext(terra::vect(domain)),
+                        resolution = EXTRAP_GRID_M, crs = "EPSG:5070")
+in_domain <- terra::rasterize(terra::vect(domain), template)
+absent_r <- terra::rasterize(terra::vect(navajo_absent), template,
+                             touches = TRUE)
+present <- terra::ifel(!is.na(in_domain) & is.na(absent_r), 1, NA)
+
+# connected areas (cells joined through their edges)
+areas <- terra::patches(present, directions = 4)
+names(areas) <- "area"
+
+# Area of each point. Springs at the base of the Navajo can fall in an absent
+# cell; they take the most common area within 5 km.
+modal_area <- function(x, ...) {
+  x <- x[!is.na(x)]
+  if (length(x) == 0) NA_real_ else as.numeric(names(which.max(table(x))))
+}
+extrap_pts <- extrap_pts %>%
+  mutate(
+    area = terra::extract(areas, terra::vect(.))$area,
+    area_near = terra::extract(areas, terra::vect(st_buffer(., 5000)),
+                               fun = modal_area)$area,
+    area = coalesce(area, area_near)
+  ) %>%
+  select(-area_near)
+
+area_counts <- extrap_pts %>%
+  st_drop_geometry() %>%
+  count(area, name = "points") %>%
+  mutate(fitted = !is.na(area) & points >= params$extrap_min_points)
+area_counts %>% knitr::kable()
+
+# Fit one spline per area with enough points and predict on its cells
+cells <- terra::as.data.frame(areas, xy = TRUE)
+extrap_grid <- area_counts %>%
+  filter(fitted) %>%
+  pull(area) %>%
+  map(function(a) {
+    pts_a <- filter(extrap_pts, area == a)
+    xy <- pts_a %>%
+      mutate(x = st_coordinates(.)[, 1] / 1000,
+             y = st_coordinates(.)[, 2] / 1000) %>%
+      st_drop_geometry()
+    # the basis cannot be larger than the number of distinct points
+    k <- min(SPLINE_K, nrow(distinct(xy, x, y)) - 1)
+    fit_a <- mgcv::gam(head_m ~ s(x, y, k = k), data = xy, method = "REML")
+    cells %>%
+      filter(area == a) %>%
+      mutate(head_m = predict_heads(fit_a, x, y))
+  }) %>%
+  bind_rows()
+
+extrap_r <- terra::rasterize(as.matrix(extrap_grid[, c("x", "y")]), template,
+                             values = extrap_grid$head_m)
+extrap_contours <- terra::as.contour(
+  extrap_r,
+  levels = seq(floor(min(extrap_grid$head_m) / CONTOUR_M) * CONTOUR_M,
+               ceiling(max(extrap_grid$head_m) / CONTOUR_M) * CONTOUR_M,
+               by = CONTOUR_M)) %>%
+  st_as_sf() %>%
+  st_cast("MULTILINESTRING") %>%
+  st_cast("LINESTRING") %>%
+  mutate(len_km = as.numeric(st_length(.)) / 1000) %>%
+  filter(len_km >= 5)
+extrap_labels <- extrap_contours %>%
+  group_by(level) %>%
+  slice_max(len_km, n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  mutate(geometry = st_line_sample(geometry, sample = 0.5)) %>%
+  st_cast("POINT")
+
+# outline of the data-supported area (as in the contour map)
+supported <- st_union(st_buffer(extrap_pts, params$contour_mask_km * 1000))
+
+# share of the filled area that is extrapolation
+extrap_grid %>%
+  mutate(near_km = nearest_km(st_as_sf(extrap_grid, coords = c("x", "y"),
+                                       crs = ALBERS), extrap_pts)) %>%
+  summarise(filled_km2 = n() * (EXTRAP_GRID_M / 1000)^2,
+            beyond_mask_pct = 100 * mean(near_km > params$contour_mask_km),
+            beyond_50km_pct = 100 * mean(near_km > 50)) %>%
+  knitr::kable(digits = 0)
+
+bb_extrap <- st_bbox(domain)
+ggplot() +
+  geom_sf(data = states, fill = "grey97", color = "grey40") +
+  extent_layers +
+  geom_sf(data = st_intersection(navajo_absent, st_as_sfc(bb_extrap)),
+          fill = "grey35", color = NA) +
+  geom_raster(data = extrap_grid, aes(x, y, fill = head_m), alpha = 0.85) +
+  geom_sf(data = navajo_outcrop, fill = NA, color = "#a0663a",
+          linewidth = 0.15) +
+  geom_sf(data = extrap_contours, linewidth = 0.3) +
+  geom_sf_label(data = extrap_labels, aes(label = scales::comma(level)),
+                size = 2, label.size = 0, label.padding = unit(0.05, "lines"),
+                fill = alpha("white", 0.8)) +
+  geom_sf(data = supported, fill = NA, color = "black", linetype = "dotted",
+          linewidth = 0.4) +
+  geom_sf(data = extrap_pts, aes(shape = type), size = 0.6, fill = "white",
+          stroke = 0.3) +
+  scale_shape_manual(values = c(Well = 16, Spring = 24,
+                                "Zion spring (this study)" = 23),
+                     name = NULL) +
+  scale_fill_viridis_c(name = "Head (m, NAVD88)",
+                       labels = scales::label_comma()) +
+  context_layers +
+  state_labels(bb_extrap[c("xmin", "xmax")], bb_extrap[c("ymin", "ymax")]) +
+  coord_sf(xlim = bb_extrap[c("xmin", "xmax")],
+           ylim = bb_extrap[c("ymin", "ymax")]) +
+  labs(x = NULL, y = NULL,
+       title = "EXPLORATORY: Navajo aquifer head extrapolated between data",
+       subtitle = paste(
+         sprintf("%d-m contours; one spline per connected area with >= %d points.",
+                 CONTOUR_M, params$extrap_min_points),
+         "Dark grey: Navajo absent (boundary).",
+         sprintf("Dotted: within %d km of a data point; outside is extrapolation (to %d km).",
+                 params$contour_mask_km, params$extrap_max_km), sep = "\n")) +
+  theme_paper(9)
+```
+
+## Recharge distance for the Zion Canyon springs
+
+How far from Zion Canyon could the spring water have been recharged? Three
+lines of evidence, each from data in this repository:
+
+1. the head surface above: the direction and gradient of flow toward the
+   canyon, and how far upgradient the surface keeps rising;
+2. carbon-14 ages and Navajo hydraulic properties: the advective travel
+   distance L = v t, with pore velocity v = K i / n~e~ and K = T / b;
+3. stable isotopes: the elevation at which springs with the same
+   &delta;^18^O discharge.
+
+All three are rough. The travel distance treats each age as one transit time
+along one path, while the springs are mixtures; it is an order-of-magnitude
+check, not a delineation.
+
+### Flow toward the canyon on the head surface
+
+Starting at the centre of the Zion springs, the path is walked upgradient on
+the fitted surface (wells, NWIS springs and Zion springs) in 500-m steps until
+the head stops rising or the path leaves the area constrained by data (more
+than `r params$contour_mask_km` km from any head point).
+
+```{r zion-trace}
+STEP_M <- 500        # step along the upgradient path
+MIN_GRADIENT <- 5e-4 # stop where the surface flattens (0.5 m/km)
+
+# Head gradient (m/m) of the fitted surface at x, y (m), central differences
+head_gradient <- function(x, y, h = 500) {
+  c(predict_heads(fit, x + h, y) - predict_heads(fit, x - h, y),
+    predict_heads(fit, x, y + h) - predict_heads(fit, x, y - h)) / (2 * h)
+}
+
+zion_centre <- st_coordinates(st_centroid(st_union(zion_heads)))[1, ]
+
+# One step upgradient from point p; done() ends the walk
+step_up <- function(p, i) {
+  g <- head_gradient(p[1], p[2])
+  s <- sqrt(sum(g^2))
+  nxt <- p + g / s * STEP_M
+  off_data <- nearest_km(st_sfc(st_point(nxt), crs = ALBERS), head_pts) >
+    params$contour_mask_km
+  if (s < MIN_GRADIENT || off_data) done() else nxt
+}
+trace <- accumulate(seq_len(400), step_up, .init = zion_centre) %>%
+  map(~ tibble(x = .x[1], y = .x[2])) %>%
+  list_rbind() %>%
+  mutate(dist_km = (row_number() - 1) * STEP_M / 1000,
+         head_m = predict_heads(fit, x, y))
+trace_line <- st_sfc(st_linestring(as.matrix(trace[, c("x", "y")])),
+                     crs = ALBERS)
+
+# gradient at the springs and averaged along the path
+g0 <- head_gradient(zion_centre[1], zion_centre[2])
+i_springs <- sqrt(sum(g0^2))
+i_path <- (last(trace$head_m) - first(trace$head_m)) /
+  (last(trace$dist_km) * 1000)
+i_range <- sort(c(i_springs, i_path))
+
+# flow direction (downgradient) as an azimuth on the UTM grid
+flow_dir <- st_sfc(st_point(zion_centre), st_point(zion_centre - g0 / i_springs * 1000),
+                   crs = ALBERS) %>%
+  st_transform(UTM) %>%
+  st_coordinates()
+flow_az <- (atan2(diff(flow_dir[, 1]), diff(flow_dir[, 2])) * 180 / pi) %% 360
+
+tibble(
+  `gradient at the springs (m/km)` = i_springs * 1000,
+  `mean gradient along the path (m/km)` = i_path * 1000,
+  `flow azimuth at the springs (deg, UTM grid)` = flow_az,
+  `path length (km)` = last(trace$dist_km),
+  `head at start / end (m)` = sprintf("%.0f / %.0f", first(trace$head_m),
+                                      last(trace$head_m))
+) %>%
+  knitr::kable(digits = 1)
+
+# head points within 5 km of the path, other than the Zion springs: these
+# are what the upgradient part of the surface rests on
+head_pts %>%
+  mutate(dist_path_km = as.numeric(st_distance(., trace_line)) / 1000) %>%
+  filter(dist_path_km <= 5, type != "Zion spring (this study)") %>%
+  st_drop_geometry() %>%
+  select(name, type, head_m, dist_path_km) %>%
+  knitr::kable(digits = 1)
+```
+
+The flow azimuth can be compared with script 11 (east side of the North Fork,
+`navajo_head_gradient_azimuth.csv`). Few points constrain the path; if the
+wells near it differ widely in head, its end point (a head high) is uncertain.
+
+### Navajo Sandstone thickness
+
+Transmissivity is converted to hydraulic conductivity with the formation
+thickness. The thickness is measured from the GRI geologic map and the 8-m DEM
+of the canyon: planes are fitted (within 3 km) to the elevations of the
+Navajo-Kayenta contact (base) and the Navajo-Temple Cap contact (top), as in
+script 16, on a 2-km grid, and differenced. Grid points where the two planes
+give less than 300 m are extrapolations beyond the mapped contacts and are
+dropped. The saturated thickness is not used: near the canyon the Navajo is
+largely drained (the springs issue at its base), and the regional head
+surface is too coarse to give it.
+
+```{r navajo-thickness}
+CONTACT_SPACING_M <- 40   # sampling interval along the mapped contacts
+PLANE_RADIUS_M <- 3000    # contact points used for each plane fit
+THICK_GRID_M <- 2000
+MIN_THICK_M <- 300        # smaller values are extrapolated planes
+
+dem_canyon <- terra::rast(ext_path("dem_canyon_z14.tif"))
+names(dem_canyon) <- "elev"   # name expected by contact_points()
+
+zion_geo <- st_read(raw_path("geology/zion_geology_gdb_pro/zion_geology.gdb"),
+                    "zionglg", quiet = TRUE) %>%
+  st_make_valid() %>%
+  st_transform(UTM)
+# hard-coded GRI map-unit symbols (same groups as scripts 09, 16 and 19)
+unit_union <- function(pattern) {
+  zion_geo %>% filter(str_detect(GLG_SYM, pattern)) %>% st_union()
+}
+nav_u <- unit_union("^Jn")    # Navajo Sandstone members
+kay_u <- unit_union("^Jk")    # Kayenta Formation
+tcap_u <- unit_union("^Jt")   # Temple Cap Formation
+contact_line <- function(a, b) {
+  st_intersection(st_boundary(a), st_boundary(b)) %>%
+    st_collection_extract("LINESTRING") %>%
+    st_union()
+}
+base_pts <- contact_points(contact_line(nav_u, kay_u), dem_canyon,
+                           CONTACT_SPACING_M)
+top_pts <- contact_points(contact_line(nav_u, tcap_u), dem_canyon,
+                          CONTACT_SPACING_M)
+
+e <- terra::ext(dem_canyon)
+thick_grid <- expand_grid(
+  x = seq(e[1] + THICK_GRID_M / 2, e[2] - THICK_GRID_M / 2, THICK_GRID_M),
+  y = seq(e[3] + THICK_GRID_M / 2, e[4] - THICK_GRID_M / 2, THICK_GRID_M)
+) %>%
+  st_as_sf(coords = c("x", "y"), crs = UTM)
+thickness <- tibble(
+  base_m = contact_plane_fit(thick_grid, base_pts, PLANE_RADIUS_M)$contact_elev_m,
+  top_m = contact_plane_fit(thick_grid, top_pts, PLANE_RADIUS_M)$contact_elev_m
+) %>%
+  mutate(thick_m = top_m - base_m) %>%
+  filter(!is.na(thick_m), thick_m >= MIN_THICK_M)
+
+thickness %>%
+  summarise(grid_points = n(),
+            p10 = quantile(thick_m, 0.1), p25 = quantile(thick_m, 0.25),
+            median = median(thick_m), p75 = quantile(thick_m, 0.75),
+            p90 = quantile(thick_m, 0.9)) %>%
+  knitr::kable(digits = 0, caption = "Navajo Sandstone thickness (m)")
+```
+
+### Travel distance from the carbon-14 ages
+
+Monte Carlo, `r format(2e5, big.mark = ",")` draws:
+
+- T: 2,500-14,000 ft^2^/d, log-uniform (Cordova 1981), the primary range of
+  script 10;
+- b: the thickness above, resampled;
+- i: uniform between the mean gradient along the path and the gradient at
+  the springs (above);
+- n~e~: specific yield, 0.04-0.17, uniform (Cordova 1978), as in script 10.
+  The effective porosity of the sandstone is probably larger, so velocities
+  and distances are upper estimates;
+- t: the corrected carbon-14 ages of ESM Table S3 (central value and range,
+  uniform within the range), and for Larry's Grotto also the age of the old
+  component from the mixing check of script 05.
+
+```{r travel-distance}
+N_DRAWS <- 2e5
+set.seed(SEED)
+
+draws <- tibble(
+  T_m2d = exp(runif(N_DRAWS, log(2500), log(14000))) * FT_TO_M^2,
+  b_m = sample(thickness$thick_m, N_DRAWS, replace = TRUE),
+  i = runif(N_DRAWS, i_range[1], i_range[2]),
+  n_e = runif(N_DRAWS, 0.04, 0.17)
+) %>%
+  mutate(K_md = T_m2d / b_m,
+         v_m_yr = K_md * i / n_e * 365.25)
+
+# Quantiles of a vector as a one-row table
+q_row <- function(x) {
+  q <- quantile(x, c(0.05, 0.25, 0.5, 0.75, 0.95))
+  tibble(p5 = q[[1]], p25 = q[[2]], median = q[[3]], p75 = q[[4]],
+         p95 = q[[5]])
+}
+
+bind_rows(
+  q_row(draws$K_md) %>% mutate(quantity = "K (m/d)"),
+  q_row(draws$v_m_yr) %>% mutate(quantity = "pore velocity (m/yr)")
+) %>%
+  relocate(quantity) %>%
+  knitr::kable(digits = 2)
+
+# ages: corrected ages (ESM Table S3) and the old component of Larry's Grotto
+c14 <- read_csv(file.path(TAB, "tableS3_c14_by_site.csv"),
+                show_col_types = FALSE) %>%
+  filter(!is.na(central))
+c14_old <- read_csv(file.path(DER, "c14_mixing_check.csv"),
+                    show_col_types = FALSE) %>%
+  filter(!is.na(age_primary_f))
+ages <- bind_rows(
+  c14 %>% transmute(age = sprintf("%s, corrected (%s-%s yr)", Site,
+                                  format(min, big.mark = ","),
+                                  format(max, big.mark = ",")),
+                    site = Site, central, lo = min, hi = max),
+  c14_old %>% transmute(age = sprintf("%s, old component (%s yr)", Site,
+                                      format(round(age_primary_f),
+                                             big.mark = ",")),
+                        site = Site, central = age_primary_f,
+                        lo = age_primary_f, hi = age_primary_f)
+)
+
+# distance travelled (km) for each age, with the age drawn within its range
+travel <- ages %>%
+  mutate(dist = map2(lo, hi, function(lo, hi) {
+    q_row(draws$v_m_yr * runif(N_DRAWS, lo, hi) / 1000)
+  })) %>%
+  unnest(dist)
+travel %>%
+  select(age, p5, p25, median, p75, p95) %>%
+  knitr::kable(digits = 0, caption = "Advective travel distance (km)")
+```
+
+Turned around: the velocity each candidate recharge area of script 10 would
+need to deliver water of the central age, and the share of the Monte Carlo
+velocities that are that slow or slower. A share near zero means the Darcy
+velocities would bring water from that distance much faster than the age
+implies.
+
+```{r required-velocity}
+candidates <- read_csv(file.path(TAB, "response_time_results.csv"),
+                       show_col_types = FALSE) %>%
+  filter(case == "primary", case_detail == "mixed/used") %>%
+  transmute(scenario, L_lo_km = L_km_lo, L_hi_km = L_km_hi,
+            L_mid_km = (L_km_lo + L_km_hi) / 2)
+
+expand_grid(candidates, c14 %>% select(site = Site, central)) %>%
+  mutate(
+    v_required_m_yr = L_mid_km * 1000 / central,
+    pct_darcy_slower = map_dbl(v_required_m_yr,
+                               ~ 100 * mean(draws$v_m_yr <= .x))
+  ) %>%
+  select(scenario, L_mid_km, site, central, v_required_m_yr,
+         pct_darcy_slower) %>%
+  knitr::kable(digits = c(0, 1, 0, 0, 1, 0))
+```
+
+### Recharge elevation from stable isotopes
+
+No recharge-elevation relation exists elsewhere in the paper, so one is fitted
+here from the springs in `isotope.csv`: &delta;^18^O against outlet elevation,
+taken from 3DEP (EPQS, as for the NWIS springs) because the elevations in the
+file mix units and some are for sediment traps or hanging gardens above the
+outlet. Springs used as the reference set:
+
+- groundwater springs (`GWS`) that are not sampled sites of this paper (the
+  site groups of script 06);
+- not sediment traps, hanging gardens, storage tanks or tap water, and not the
+  BLM/NPS creek survey sites;
+- not evaporated: deuterium excess above 0 (evaporation lowers it; the
+  rain endmember of script 06 is -10.3).
+
+Each reference spring is assumed to be recharged near its own elevation, so
+the fit underestimates recharge elevations. The elevation band for each flow
+path is where the 95% confidence band of the fitted line overlaps the range
+of &delta;^18^O of that path's springs (script 06 site groups; paths from
+Table 3); the central band is where the fitted line itself lies in that
+range. The bands are searched between 1,000 and 3,600 m, so a band ending at
+either limit is open-ended.
+
+```{r isotope-elevation, fig.height = 5}
+D_EXCESS_MIN <- 0
+
+iso_all <- read_csv(raw_path("isotope.csv"), show_col_types = FALSE) %>%
+  mutate(loc = str_trim(str_remove(replace_na(Location, ""), ",.*")),
+         d_excess = delta_2H - 8 * delta_18O)
+
+# hard-coded: script 06 site groups -> isotope.csv labels, with the flow path
+# of Table 3 (Echo Canyon is left out: its four samples span 6 per mil)
+path_springs <- tribble(
+  ~group,                ~label,                  ~path,
+  "Larry's Grotto",      "Larry's Grotto",        "A",
+  "Weeping Rock",        "Weeping Rock (spring)", "A",
+  "Weeping Rock",        "Weeping Rock",          "A",
+  "The Grotto",          "The Grotto",            "B",
+  "Refrigerator Spring", "Refridgerator Spring",  "B"
+)
+# labels of every site group of script 06, kept out of the reference set
+paper_labels <- c(path_springs$label, "Echo Canyon Spring", "Birch Spring Box",
+                  "East Entrance Well", "Lower Grotto Spring Box",
+                  "Upper Grotto Spring Box", "Upper Grotto Spring; ZION_S0002",
+                  "Taylor Creek Well")
+
+targets <- iso_all %>%
+  inner_join(path_springs, by = c("loc" = "label")) %>%
+  group_by(path, group) %>%
+  summarise(d18O = mean(delta_18O), n = n(), .groups = "drop")
+target_ranges <- targets %>%
+  group_by(path) %>%
+  summarise(lo = min(d18O), hi = max(d18O), sites = str_c(group, collapse = ", "))
+
+ref_springs <- iso_all %>%
+  filter(Sample_Type == "GWS", !loc %in% paper_labels,
+         !str_detect(loc, regex(str_c("sediment trap|hanging garden|",
+                                      "storage tank|tap water|^Site (BLM|NPS)"),
+                                ignore_case = TRUE))) %>%
+  group_by(Park_Code, loc) %>%
+  summarise(n = n(), d18O = mean(delta_18O), d_excess = mean(d_excess),
+            lat = mean(Lat_dd_WGS), lon = mean(Long_dd_WGS), .groups = "drop")
+ref_elev <- cached(sprintf("epqs_isotope_springs_%s.rds",
+                           rlang::hash(ref_springs$loc)), function() {
+  ref_springs %>% mutate(elev_m = map2_dbl(lon, lat, epqs_elevation))
+})
+ref_springs <- ref_springs %>%
+  left_join(ref_elev %>% select(loc, elev_m), by = "loc") %>%
+  mutate(evaporated = d_excess <= D_EXCESS_MIN)
+
+iso_fit <- lm(d18O ~ elev_m, data = filter(ref_springs, !evaporated,
+                                           !is.na(elev_m)))
+tibble(springs = nobs(iso_fit),
+       `slope (per mil / 100 m)` = coef(iso_fit)[["elev_m"]] * 100,
+       r_squared = summary(iso_fit)$r.squared,
+       `residual SD (per mil)` = sigma(iso_fit)) %>%
+  knitr::kable(digits = 3)
+
+# elevation bands per path: where the fitted line (central) and its 95% CI
+# (wide) meet the path's range of d18O
+elev_seq <- tibble(elev_m = seq(1000, 3600, by = 10))
+ci <- predict(iso_fit, elev_seq, interval = "confidence", level = 0.95)
+line_ci <- bind_cols(elev_seq, as_tibble(ci))
+band_limits <- function(hits) {
+  tibble(elev_lo_m = min(hits$elev_m), elev_hi_m = max(hits$elev_m))
+}
+iso_bands <- target_ranges %>%
+  mutate(
+    central = map2(lo, hi, ~ band_limits(filter(line_ci, fit >= .x,
+                                                 fit <= .y))),
+    wide = map2(lo, hi, ~ band_limits(filter(line_ci, lwr <= .y,
+                                             upr >= .x)))
+  ) %>%
+  pivot_longer(c(central, wide), names_to = "band") %>%
+  unnest(value)
+iso_bands %>%
+  select(path, sites, band, elev_lo_m, elev_hi_m) %>%
+  knitr::kable(digits = 0)
+
+ggplot() +
+  geom_rect(data = target_ranges,
+            aes(xmin = -Inf, xmax = Inf, ymin = lo, ymax = hi, fill = path),
+            alpha = 0.25) +
+  geom_ribbon(data = line_ci, aes(elev_m, ymin = lwr, ymax = upr),
+              fill = "grey70", alpha = 0.6) +
+  geom_line(data = line_ci, aes(elev_m, fit)) +
+  geom_point(data = filter(ref_springs, !is.na(elev_m)),
+             aes(elev_m, d18O, shape = evaporated, color = Park_Code)) +
+  scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 4),
+                     labels = c(`FALSE` = "Used", `TRUE` = "Evaporated (left out)"),
+                     name = NULL) +
+  scale_fill_manual(values = c(A = "#7a1fa2", B = "#1b9e77"),
+                    labels = c(A = "Path A springs", B = "Path B springs"),
+                    name = NULL) +
+  labs(x = "Spring outlet elevation, 3DEP (m)",
+       y = expression(delta^18*O~"(per mil)"), color = "Park",
+       title = "Reference springs and the canyon springs' isotope range") +
+  theme_paper(8)
+```
+
+### Map: candidate distances and isotope elevation bands
+
+Rings at the path lengths of the script 10 candidate recharge areas (from the
+centre of the Zion springs), the upgradient path on the head surface, and the
+ground within the Path A isotope elevation bands (on the zoom-9 DEM, which
+reaches about 43 km from the canyon). Path B is not drawn: its band lies at or
+below the canyon springs themselves, which points to recharge close to the
+outlets (the reference fit, if anything, places recharge too low) rather than
+to a distant high area. Virgin River flowlines are NHDPlus
+(cached by script 02; streams of order 3 and above plus every Virgin River
+fork).
+
+```{r recharge-rings, fig.width = 9, fig.height = 9}
+RING_MAP_KM <- 46   # half-width of the map
+
+dem9 <- terra::rast(ext_path("dem_z9.tif"))
+names(dem9) <- "elev"
+
+# ground within the Path A bands, as polygons (central drawn over wide)
+band_poly <- iso_bands %>%
+  filter(path == "A") %>%
+  mutate(label = sprintf("%s: %s-%s m",
+                         if_else(band == "central", "Fitted line",
+                                 "95% confidence band"),
+                         format(elev_lo_m, big.mark = ","),
+                         format(elev_hi_m, big.mark = ","))) %>%
+  arrange(desc(band)) %>%   # wide first, central on top
+  select(label, elev_lo_m, elev_hi_m) %>%
+  pmap(function(label, elev_lo_m, elev_hi_m) {
+    in_band <- (dem9 >= elev_lo_m) & (dem9 <= elev_hi_m)
+    terra::as.polygons(terra::classify(in_band, cbind(0, NA))) %>%
+      st_as_sf() %>%
+      st_union() %>%
+      st_sf(label = label, geometry = .)
+  }) %>%
+  bind_rows() %>%
+  mutate(label = factor(label, levels = unique(label)))
+
+# hillshade background from the same DEM, coarsened for plotting
+hill <- terra::shade(terra::terrain(dem9, "slope", unit = "radians"),
+                     terra::terrain(dem9, "aspect", unit = "radians"))
+hill_df <- terra::as.data.frame(terra::aggregate(hill, 2), xy = TRUE) %>%
+  rename(shade = 3)
+
+# rings in UTM (this map is drawn in UTM, like the DEM)
+centre_utm <- st_sfc(st_point(zion_centre), crs = ALBERS) %>% st_transform(UTM)
+rings <- candidates %>%
+  filter(L_mid_km >= 1) %>%   # the canyon-rim path (< 1 km) is not drawn
+  mutate(geometry = st_buffer(centre_utm[rep(1, n())], L_mid_km * 1000)) %>%
+  st_sf() %>%
+  st_cast("LINESTRING")
+ring_labels <- candidates %>%
+  filter(L_mid_km >= 1) %>%
+  mutate(x = st_coordinates(centre_utm)[1],
+         y = st_coordinates(centre_utm)[2] + L_mid_km * 1000,
+         label = sprintf("%s (%.0f km)", scenario, L_mid_km))
+
+flowlines <- st_read(ext_path("nhdplus_flowlines.gpkg"), quiet = TRUE) %>%
+  rename_with(tolower) %>%
+  filter(streamorde >= 3 | str_detect(gnis_name, "Virgin River")) %>%
+  st_transform(UTM)
+
+bb_ring <- c(st_coordinates(centre_utm)[1] + c(-1, 1) * RING_MAP_KM * 1000,
+             st_coordinates(centre_utm)[2] + c(-1, 1) * RING_MAP_KM * 1000)
+
+ggplot() +
+  geom_raster(data = hill_df, aes(x, y, alpha = shade), fill = "black",
+              show.legend = FALSE) +
+  scale_alpha(range = c(0.35, 0)) +
+  geom_sf(data = band_poly, aes(fill = label), color = NA, alpha = 0.5) +
+  scale_fill_manual(values = c("#d9c2e6", "#7a1fa2"),
+                    name = "Path A isotope\nelevation band") +
+  geom_sf(data = navajo_outcrop, fill = NA, color = "#a0663a",
+          linewidth = 0.2) +
+  geom_sf(data = flowlines, color = "#2b8cbe",
+          aes(linewidth = str_detect(replace_na(gnis_name, ""), "Virgin River")),
+          show.legend = FALSE) +
+  scale_linewidth_manual(values = c(`FALSE` = 0.2, `TRUE` = 0.6)) +
+  geom_sf(data = zion, fill = NA, color = "#1b7837", linewidth = 0.6) +
+  geom_sf(data = hurricane, color = "#b2182b", linewidth = 0.6) +
+  geom_sf(data = sevier, color = "#d95f02", linewidth = 0.6) +
+  geom_sf(data = rings, linetype = "dashed", linewidth = 0.4) +
+  geom_label(data = ring_labels, aes(x, y, label = label), size = 2.2,
+             label.size = 0, fill = alpha("white", 0.8)) +
+  geom_sf(data = trace_line, color = "white", linewidth = 1.4) +
+  geom_sf(data = trace_line, color = "black", linewidth = 0.5) +
+  geom_sf(data = zion_heads, shape = 23, fill = "white", size = 1.6) +
+  state_labels(bb_ring[1:2], bb_ring[3:4], crs = UTM) +
+  coord_sf(crs = UTM, xlim = bb_ring[1:2], ylim = bb_ring[3:4],
+           expand = FALSE) +
+  labs(x = NULL, y = NULL,
+       title = "Candidate recharge distances and isotope elevation bands",
+       subtitle = paste("Dashed: script 10 path lengths from the Zion springs (diamonds).",
+                        "Black line: upgradient path on the head surface.",
+                        "Red: Hurricane fault; orange: Sevier fault; green: Zion NP.",
+                        sep = "\n")) +
+  theme_paper(9)
+```
+
+## Hydrographs with callouts
+
+Wells with at least `r params$min_wl_meas` depth-to-water values. Of these,
+up to `r params$n_callout_wells` are drawn, picked by number of values but at
+least 50 km apart so that the callouts cover the region. Blue lines: daily
+means; black points: field measurements. Each panel has its own axes; depth
+increases downward, and a negative depth is a flowing (artesian) well with
+water above land surface.
+
+```{r well-callouts, fig.width = 13, fig.height = 8.5}
+MIN_SPACING_KM <- 50
+
+# candidate wells, most values first
+wl_counts <- dtw %>% count(monitoring_location_id, name = "n_dtw")
+cand <- wells %>%
+  inner_join(wl_counts, by = "monitoring_location_id") %>%
+  filter(n_dtw >= params$min_wl_meas) %>%
+  arrange(desc(n_dtw))
+
+# all wells with long records, for reference
+cand %>%
+  st_drop_geometry() %>%
+  select(monitoring_location_id, name = monitoring_location_name,
+         state = state_name, n_dtw) %>%
+  write_csv(file.path(CACHE, "navajo_wells_with_hydrographs.csv"))
+
+# Walk down the list and keep a well only if it is at least MIN_SPACING_KM
+# from every well already kept
+picked <- reduce(seq_len(nrow(cand)), function(keep, i) {
+  if (length(keep) >= params$n_callout_wells) return(keep)
+  far <- length(keep) == 0 ||
+    all(as.numeric(st_distance(cand[i, ], cand[keep, ])) >=
+          MIN_SPACING_KM * 1000)
+  if (far) c(keep, i) else keep
+}, .init = integer(0))
+
+call_pts <- cand[picked, ] %>%
+  mutate(x = st_coordinates(.)[, 1], y = st_coordinates(.)[, 2]) %>%
+  st_drop_geometry() %>%
+  select(monitoring_location_id, name = monitoring_location_name,
+         state = state_name, n_dtw, x, y)
+
+# map frame: all wells with heads and the outcrop near them
+bb_w <- bb_heads
+map_w <- bb_w[["xmax"]] - bb_w[["xmin"]]
+map_h <- bb_w[["ymax"]] - bb_w[["ymin"]]
+
+# same layout as the spring callouts: wells north to south, dealt alternately
+# to a column of panels left and right of the map
+INSET_W <- 0.7 * map_w
+PAD <- 0.04 * map_w
+well_layout <- call_pts %>%
+  arrange(desc(y)) %>%
+  mutate(
+    num = row_number(),
+    side = if_else(num %% 2 == 1, "left", "right"),
+    slot = ceiling(num / 2),
+    slot_h = map_h / max(slot),
+    ymax = bb_w[["ymax"]] - (slot - 1) * slot_h - 0.04 * slot_h,
+    ymin = ymax - 0.92 * slot_h,
+    xmin = if_else(side == "left", bb_w[["xmin"]] - PAD - INSET_W,
+                   bb_w[["xmax"]] + PAD),
+    xmax = xmin + INSET_W,
+    x_end = if_else(side == "left", xmax, xmin),
+    y_end = (ymin + ymax) / 2
+  )
+
+# Small hydrograph (depth to water, downward) for one well
+hydrograph <- function(id, title) {
+  d <- dtw %>% filter(monitoring_location_id == id)
+  ggplot(d, aes(date, dtw_m)) +
+    geom_line(data = filter(d, source == "Daily mean"), color = "#3a8fa0",
+              linewidth = 0.3) +
+    geom_point(data = filter(d, source == "Field measurement"), size = 0.6) +
+    scale_y_reverse() +
+    labs(title = title, x = NULL, y = "Depth (m)") +
+    theme_paper(6.5) +
+    theme(plot.title = element_text(size = 7, face = "bold"),
+          plot.background = element_rect(fill = "white", color = "grey50",
+                                         linewidth = 0.3),
+          plot.margin = margin(3, 5, 2, 2))
+}
+
+well_insets <- well_layout %>%
+  mutate(title = str_c(num, "  ", str_trunc(name, 30), " (", state, ")")) %>%
+  pmap(function(monitoring_location_id, title, xmin, xmax, ymin, ymax, ...) {
+    annotation_custom(ggplotGrob(hydrograph(monitoring_location_id, title)),
+                      xmin = xmin, xmax = xmax, ymin = ymin, ymax = ymax)
+  })
+
+ggplot() +
+  geom_sf(data = states, fill = "grey97", color = "grey40") +
+  extent_layers +
+  geom_sf(data = navajo_outcrop, fill = "#e8b48a", color = NA) +
+  # every Navajo well with a head, for context
+  geom_sf(data = heads, color = "grey55", size = 0.3) +
+  geom_segment(data = well_layout, aes(x, y, xend = x_end, yend = y_end),
+               color = "grey30", linewidth = 0.3) +
+  geom_point(data = well_layout, aes(x, y), shape = 21, fill = "#2060cc",
+             color = "white", size = 2.5, stroke = 0.4) +
+  ggrepel::geom_text_repel(data = well_layout, aes(x, y, label = num),
+                           size = 3, fontface = "bold",
+                           min.segment.length = Inf, box.padding = 0.25,
+                           seed = 1) +
+  well_insets +
+  context_layers +
+  state_labels(bb_w[c("xmin", "xmax")], bb_w[c("ymin", "ymax")]) +
+  coord_sf(crs = ALBERS, datum = NA, expand = FALSE,
+           xlim = c(min(well_layout$xmin), max(well_layout$xmax)),
+           ylim = c(bb_w[["ymin"]], bb_w[["ymax"]])) +
+  labs(x = NULL, y = NULL,
+       title = "Navajo aquifer wells with long water-level records",
+       subtitle = "Tan: Glen Canyon Group outcrop. Grey: other Navajo wells.") +
+  theme_void(base_size = 9) +
+  theme(plot.background = element_rect(fill = "white", color = NA))
+```
+
+```{r session}
+sessionInfo()
+```

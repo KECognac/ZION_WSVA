@@ -26,7 +26,8 @@ scripts <- c(
   "16_spring_catchments.R",
   "17_figure_timescales.R",
   "18_figure_tritium_precip.R",
-  "19_spring_emergence_band.R"
+  "19_spring_emergence_band.R",
+  "21_navajo_spring_records.R"
 )
 
 skip_setup <- file.exists("data/park/ZION/paper/data/raw_manifest.csv")

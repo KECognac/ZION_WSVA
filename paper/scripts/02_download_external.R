@@ -9,7 +9,9 @@
 #
 # Sections
 #   NPS boundaries; USGS gage 09405501 and its basin; Watershed Boundary
-#   Dataset units; NHDPlus flowlines; NWIS Navajo Sandstone wells; elevation
+#   Dataset units; NHDPlus flowlines; NWIS Navajo Sandstone wells; state
+#   geologic maps (UT, AZ, CO); NWIS Navajo springs in the Four Corners states
+#   and their discharge; elevation
 #   models and site elevations; inset base maps; USGS tritium in precipitation;
 #   daily streamflow (09405500, 09405501, canal 09405499); GridMET climate;
 #   Cuthbert et al. (2019) rasters.
@@ -140,6 +142,95 @@ fetch("nwis_navajo_wells.csv", function(p) {
   nav %>%
     left_join(lev, by = "site_no") %>%
     mutate(gw_alt_ft = as.numeric(alt_va) - dtw_ft_mean) %>%
+    write_csv(p)
+})
+
+
+# ---- State geologic maps for the Navajo outcrop (21) ------------------------
+
+# USGS State Geologic Map Compilation (Horton et al. 2017), one zipped
+# shapefile per state; read by 21 for the Glen Canyon Group outcrop. New Mexico
+# is not needed: its map has no Navajo or Glen Canyon unit.
+walk(c("UT", "AZ", "CO"), function(st) {
+  fetch(file.path("sgmc", str_c(st, ".zip")), function(p) {
+    dir.create(dirname(p), showWarnings = FALSE)
+    options(timeout = max(600, getOption("timeout")))   # 8-16 MB each
+    download.file(
+      sprintf("https://mrdata.usgs.gov/geology/state/shp/%s.zip", st), p,
+      mode = "wb")
+  })
+})
+
+
+# ---- NWIS springs coded to the Navajo aquifer and their discharge (21) -----
+
+# Spring sites (site type SP) in the Four Corners states whose NWIS aquifer
+# code is the Navajo Sandstone (NAVAJO_AQUIFER_CODES in 00_setup.R)
+fetch("nwis_navajo_springs.gpkg", function(p) {
+  FOUR_CORNERS %>%
+    map(~ read_waterdata_monitoring_location(
+      state_name = .x, site_type_code = "SP",
+      aquifer_code = NAVAJO_AQUIFER_CODES)) %>%
+    discard(~ nrow(.x) == 0) %>%
+    # column types differ between states, so bind everything as character
+    map(~ .x %>% mutate(across(-geometry, as.character))) %>%
+    bind_rows() %>%
+    select(monitoring_location_id, monitoring_location_name, state_name,
+           aquifer_code, altitude, vertical_datum) %>%
+    mutate(retrieved = as.character(Sys.Date())) %>%
+    st_write(p, quiet = TRUE, delete_dsn = TRUE)
+})
+
+# Every discharge value at those springs, from three services:
+#   field measurements, parameters 00060 and 00061;
+#   water-quality samples, parameters 00060, 00061 (ft3/s) and 00059 (gal/min)
+#   (30209, m3/s, is reported to 0.01 m3/s and is not used);
+#   daily mean discharge, parameter 00060, statistic 00003.
+fetch("nwis_navajo_spring_discharge.csv", function(p) {
+  ids <- st_read(file.path(EXT, "nwis_navajo_springs.gpkg"),
+                 quiet = TRUE)$monitoring_location_id
+  empty <- tibble(monitoring_location_id = character(), date = as.Date(NA)[0],
+                  value = numeric(), unit = character(), source = character())
+
+  field <- read_waterdata_field_measurements(
+    monitoring_location_id = ids, parameter_code = c("00060", "00061")) %>%
+    st_drop_geometry() %>%
+    transmute(monitoring_location_id, date = as.Date(time), value,
+              unit = unit_of_measure, source = "Field measurement")
+
+  # the samples service takes a limited number of sites per request
+  samples <- split(ids, ceiling(seq_along(ids) / 100)) %>%
+    map(~ read_waterdata_samples(
+      monitoringLocationIdentifier = .x,
+      usgsPCode = c("00060", "00061", "00059"),
+      dataProfile = "basicphyschem") %>%
+        mutate(across(everything(), as.character))) %>%
+    bind_rows()
+  samples <- if (nrow(samples) > 0) {
+    samples %>%
+      transmute(monitoring_location_id = Location_Identifier,
+                date = as.Date(Activity_StartDate),
+                value = as.numeric(Result_Measure), unit = Result_MeasureUnit,
+                source = "Water-quality sample")
+  } else {
+    empty
+  }
+
+  daily <- read_waterdata_daily(monitoring_location_id = ids,
+                                parameter_code = "00060",
+                                statistic_id = "00003")
+  daily <- if (nrow(daily) > 0) {
+    daily %>%
+      st_drop_geometry() %>%
+      transmute(monitoring_location_id, date = as.Date(time), value,
+                unit = unit_of_measure, source = "Daily mean")
+  } else {
+    empty
+  }
+
+  bind_rows(field, samples, daily) %>%
+    filter(!is.na(value)) %>%
+    mutate(retrieved = as.character(Sys.Date())) %>%
     write_csv(p)
 })
 
