@@ -19,7 +19,7 @@ install.packages(c("rayshader", "rgl", "maptiles"))
 Rscript paper/scripts/run_all.R
 ```
 
-`run_all.R` runs scripts 01-19 in order (script 20, the 3D figure, is run separately; see below). Each script prints `[OK]`/`[DIFF]` checks against the values reported in the paper.
+`run_all.R` runs scripts 01-19 and 21 in order (script 20, the 3D figure, is run separately; see below). Each script prints `[OK]`/`[DIFF]` checks against the values reported in the paper.
 
 ## Run order
 
@@ -46,6 +46,7 @@ Rscript paper/scripts/run_all.R
 | `18_figure_tritium_precip.R` | Fig. 2: GNIP tritium in precipitation, the moving modern/premodern thresholds (Lindsey et al. 2019) and the 1988-89 and 2025 samples | 2.3, 3.1 |
 | `19_spring_emergence_band.R` | Spring emergence points from Google Earth imagery: elevation, geologic unit, height above the Navajo-Kayenta contact and the river; emergence elevation band | 4.1; Fig. 7 |
 | `20_figure_3d_emergence.R` | 3D view of Zion Canyon (rayshader): emergence points, the emergence elevation band and where the river climbs into it. Not in `run_all.R` (full render takes a few minutes) | |
+| `21_navajo_spring_records.R` | Springs coded to the Navajo aquifer in NWIS (Utah, Arizona, Colorado, New Mexico): how many have discharge records; map with the Glen Canyon Group outcrop (State Geologic Map Compilation) | 4.4; ESM S8, Fig. S9 |
 
 Script 20 runs after 09 and 19. A quick preview is the default; for the full-size figure set `PREVIEW <- FALSE` in the script or run
 
@@ -78,6 +79,8 @@ All data live in the symlinked data directory under `data/park/ZION/paper/data/`
   - USGS tritium in precipitation by quadrangle (Jurgens 2018, doi:10.5066/P92CEFXN)
   - USGS 09405500 daily streamflow (WY1926-2025) and its NLDI basin; 09405501 (river only) and 09405499 (Springdale Canal), 1968-1991; GridMET daily climate averaged over the basin (WY1980-2025)
   - Zoom-14 terrain tiles over the canyon springs (`dem_canyon_z14.tif`) for spring catchments
+  - NWIS springs coded to the Navajo aquifer in the Four Corners states and every discharge value at them (`nwis_navajo_springs.gpkg`, `nwis_navajo_spring_discharge.csv`; retrieved 17 November 2026)
+  - USGS State Geologic Map Compilation (Horton et al. 2017, doi:10.3133/ds1052) for Utah, Arizona and Colorado (`sgmc/`)
   - Cuthbert et al. (2019) water table ratio, groundwater response time and perennial-stream spacing rasters (doi:10.6084/m9.figshare.7393304, CC BY 4.0), clipped on the native 1-km grid to the North Fork Virgin gage basin + 20 km and the Zion NP boundary (`cuthbert2019/`)
 - `derived/`: intermediate results written by the scripts.
 
