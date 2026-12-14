@@ -60,3 +60,6 @@ paper/outputs/
 /paper/outputs/
 paper/sessioninfo.txt
 
+
+# Rendered R Markdown (kept on disk for reference, not tracked)
+paper/explore/*.html
