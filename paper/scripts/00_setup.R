@@ -94,6 +94,16 @@ theme_paper <- function(base = 8.5) {
     )
 }
 
+# ESM figures at final size: every label 8 pt (theme_minimal shrinks tick, legend and strip text to 80% of the base)
+PT8 <- 8 / ggplot2::.pt   # geom_text / annotate size (mm) for 8 pt
+theme_esm <- function() {
+  theme_paper(8) +
+    theme(axis.text = element_text(size = 8), axis.title = element_text(size = 8),
+          legend.text = element_text(size = 8), legend.title = element_text(size = 8, face = "bold"),
+          strip.text = element_text(size = 8), plot.title = element_text(size = 8.5),
+          plot.subtitle = element_text(size = 8), plot.caption = element_text(size = 8))
+}
+
 # ---- Shared helper functions ------------------------------------------------
 
 source("paper/R/functions.R")

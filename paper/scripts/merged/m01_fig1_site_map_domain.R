@@ -137,11 +137,11 @@ legend_df <- tibble(what = rep(names(LC), each = 2), x = 0, y = 0)
 
 theme_map <- theme_minimal(base_family = "Arial", base_size = 8) +
   theme(panel.grid = element_line(color = "grey90", linewidth = 0.2),
-        axis.title = element_blank(), axis.text = element_text(size = 6.5),
-        plot.title = element_text(size = 8.5, face = "bold"),
+        axis.title = element_blank(), axis.text = element_text(size = 8),
+        plot.title = element_text(size = 9, face = "bold"),
         legend.key.size = unit(0.32, "cm"),
-        legend.text = element_text(size = 7),
-        legend.title = element_text(size = 7.5, face = "bold"))
+        legend.text = element_text(size = 8),
+        legend.title = element_text(size = 8, face = "bold"))
 
 pA <- ggplot() +
   geom_sf(data = navajo_cover, aes(fill = cls), color = NA) +
@@ -170,13 +170,13 @@ pA <- ggplot() +
   geom_sf(data = tcw, aes(shape = "Taylor Creek Well"), fill = "#cc3030",
           color = "black", size = 1.6, stroke = 0.4) +
   annotate("text", x = xy(tcw)[1] + 2500, y = xy(tcw)[2] - 300,
-           label = "Taylor Creek Well", hjust = 0, size = 6.5 * PT,
+           label = "Taylor Creek Well", hjust = 0, size = 8 * PT,
            family = "Arial", lineheight = 0.9) +
   geom_text(data = lab_ll, aes(x, y, label = lab, angle = ang),
-            color = lab_ll$col, size = 6.5 * PT, family = "Arial",
+            color = lab_ll$col, size = 8 * PT, family = "Arial",
             fontface = "italic", lineheight = 0.9) +
   annotate("label", x = mean(bb_a[c(1, 3)]), y = north_y, vjust = 0.5,
-           label = "north edge 37.80° N: no-flow", size = 6.5 * PT,
+           label = "north edge 37.80° N: no-flow", size = 8 * PT,
            family = "Arial", linewidth = 0, fill = alpha("white", 0.85),
            label.padding = unit(0.06, "lines")) +
   scale_fill_manual(values = CC, name = "Explanation\nNavajo Sandstone in the model",
@@ -191,13 +191,13 @@ pA <- ggplot() +
            expand = FALSE, datum = 4326) +
   scale_x_continuous(breaks = seq(-113.3, -112.3, 0.3)) +
   ggspatial::annotation_scale(location = "br", width_hint = 0.25,
-                              text_family = "Arial", text_cex = 0.55,
+                              text_family = "Arial", text_cex = 8 / 12,
                               height = unit(0.1, "cm")) +
   ggspatial::annotation_north_arrow(
     location = "tr", height = unit(0.6, "cm"), width = unit(0.42, "cm"),
     pad_y = unit(0.45, "cm"),
     style = ggspatial::north_arrow_orienteering(text_family = "Arial",
-                                                text_size = 5.5)) +
+                                                text_size = 8)) +
   theme_map +
   guides(fill = guide_legend(ncol = 1, order = 1),
          color = guide_legend(ncol = 2, order = 2),
@@ -213,12 +213,12 @@ ut <- st_us %>% filter(STUSPS == "UT")
 na <- rnaturalearth::ne_countries(scale = 110, returnclass = "sf",
                                   country = c("United States of America", "Canada", "Mexico")) %>%
   st_transform(5070)
-in_bb <- c(-2450000, -150000, 2350000, 3350000)   # conterminous US with southern Canada and northern Mexico (EPSG:5070)
+in_bb <- c(-2450000, -150000, 2350000, 3350000)   # conterminous USA with southern Canada and northern Mexico (EPSG:5070)
 in_lab <- tibble::tribble(
   ~lab,             ~x,       ~y,      ~face,
-  "CANADA",        -300000,  3150000, "plain",
-  "UNITED STATES",  700000,  1400000, "plain",
-  "MEXICO",       -150000,   130000,  "plain",
+  "CAN",           -300000,  3080000, "plain",
+  "USA",            700000,  1400000, "plain",
+  "MEX",          -150000,   130000,  "plain",
   "Utah",          -930000,  2020000, "bold")
 inset <- ggplot() +
   geom_sf(data = na, aes(fill = name == "United States of America"), color = "grey45", linewidth = 0.2,
@@ -228,7 +228,7 @@ inset <- ggplot() +
   geom_sf(data = st_transform(domain, 5070), fill = "#cc3030", color = NA) +
   geom_sf(data = st_as_sfc(st_bbox(st_buffer(st_transform(domain, 5070), 60000))), fill = NA,
           color = "#cc3030", linewidth = 0.35) +
-  geom_text(data = in_lab, aes(x, y, label = lab, fontface = face), size = 4.6 * PT, hjust = c(0.5, 0.5, 0.5, 0),
+  geom_text(data = in_lab, aes(x, y, label = lab, fontface = face), size = 8 * PT, hjust = c(0.5, 0.5, 0.5, 0),
             family = "Arial", color = "grey20") +
   coord_sf(crs = 5070, xlim = in_bb[c(1, 3)], ylim = in_bb[c(2, 4)], datum = NA, expand = FALSE) +
   theme_void() +
@@ -336,7 +336,7 @@ pB <- ggplot() +
   scale_shape_manual(values = KS, name = "Springs and wells",
                      breaks = names(KC)) +
   ggrepel::geom_text_repel(
-    data = pts_b, aes(x, y, label = Location), size = 6.3 * PT,
+    data = pts_b, aes(x, y, label = Location), size = 8 * PT,
     family = "Arial", bg.color = "white", bg.r = 0.12,
     min.segment.length = 0, segment.size = 0.2, box.padding = 0.3,
     force = 4, max.overlaps = Inf, seed = 7) +
@@ -344,7 +344,7 @@ pB <- ggplot() +
            expand = FALSE, datum = 4326) +
   scale_x_continuous(breaks = seq(-113.00, -112.88, 0.04)) +
   ggspatial::annotation_scale(location = "bl", width_hint = 0.25,
-                              text_family = "Arial", text_cex = 0.55,
+                              text_family = "Arial", text_cex = 8 / 12,
                               height = unit(0.1, "cm"),
                               bar_cols = c("black", "white")) +
   theme_map +

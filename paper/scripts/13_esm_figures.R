@@ -99,8 +99,8 @@ s1 <- ggplot(long, aes(x, value)) +
   facet_wrap(~ site + var, ncol = 4, scales = "free_y",
              labeller = function(l) list(paste0(l$site, ":\n", l$var))) +
   labs(x = "Month of sample collection (all years)", y = NULL) +
-  theme_paper(7) +
-  theme(strip.text = element_text(size = 6), legend.position = "top",
+  theme_esm() +
+  theme(legend.position = "top",
         panel.grid.major.x = element_blank())
 ggsave(file.path(FIG, "figS1_seasonal.png"), s1, width = 6.8, height = 8.2,
        dpi = 450, bg = "white")
@@ -126,7 +126,7 @@ s2 <- ggplot(g2, aes(x, fsnow, color = group)) +
   scale_x_continuous(limits = c(1, 13), breaks = 1:12 + 0.5, labels = MLAB) +
   coord_cartesian(ylim = c(0.3, 0.97)) +
   labs(x = "Month of sample collection (all years)", y = "Snow fraction") +
-  theme_paper(7) +
+  theme_esm() +
   theme(panel.grid.major.x = element_blank())
 ggsave(file.path(FIG, "figS2_seasonal_isotope_groups.png"), s2, width = 6.8,
        height = 2.0, dpi = 450, bg = "white")
@@ -152,10 +152,10 @@ pa <- ggplot(inp, aes(t, c)) +
   scale_y_log10(labels = scales::comma) +
   annotate("text", x = c(1987.5, 2024.5), y = 3000,
            label = c("1988-89\nsamples", "2025\nsamples"), hjust = 1,
-           size = 2.2, color = "#cc3030") +
+           size = PT8, color = "#cc3030") +
   labs(x = NULL, y = "Tritium in precipitation (TU)",
        title = "(a) Precipitation, quadrangle containing Zion") +
-  theme_paper(7.5)
+  theme_esm()
 
 # (b) tritium expected for each young fraction: primary two-component line
 # and the binary-mixture lines for young-water ages 2, 10 and 30 yr
@@ -189,7 +189,7 @@ pb <- ggplot(lines_b, aes(100 * f, C, color = model)) +
              color = "grey60", linewidth = 0.3) +
   geom_text(data = sm, aes(x = 40, y = t + 0.1,
                           label = recode(Location, "The Grotto" = "Upper Grotto")),
-            inherit.aes = FALSE, hjust = 1, size = 2, color = "grey35") +
+            inherit.aes = FALSE, hjust = 1, size = PT8, color = "grey35") +
   geom_line(aes(linewidth = model == PRIMARY)) +
   scale_linewidth_manual(values = c(`TRUE` = 0.9, `FALSE` = 0.5),
                          guide = "none") +
@@ -198,15 +198,15 @@ pb <- ggplot(lines_b, aes(100 * f, C, color = model)) +
   coord_cartesian(xlim = c(0, 40), ylim = c(0, 4)) +
   labs(x = "Young-water fraction (%)", y = "Tritium in spring water (TU)",
        title = "(b) 1988-89 samples") +
-  theme_paper(7.5) +
+  theme_esm() +
   theme(legend.position = "bottom", plot.margin = margin(5, 8, 5, 5),
         legend.key.height = unit(0.3, "cm"),
-        legend.text = element_text(size = 5.5),
+        legend.text = element_text(size = 8),
         legend.key.width = unit(0.4, "cm")) +
-  guides(color = guide_legend(ncol = 2))
+  guides(color = guide_legend(ncol = 1))
 ggsave(file.path(FIG, "figS3_tritium_models.png"),
        pa + pb + plot_layout(widths = c(1.1, 1)),
-       width = 6.8, height = 3.4, dpi = 450, bg = "white")
+       width = 165 / 25.4, height = 100 / 25.4, dpi = 450, bg = "white")
 
 
 message("ESM figures written to ", FIG)

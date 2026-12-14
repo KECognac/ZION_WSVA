@@ -249,14 +249,14 @@ pA <- ggplot() +
           aes(size = values, fill = values), shape = 21, stroke = 0.25) +
   ggrepel::geom_text_repel(
     data = numbered, aes(geometry = geometry, label = num),
-    stat = "sf_coordinates", size = 2.6, fontface = "bold",
+    stat = "sf_coordinates", size = PT8, fontface = "bold",
     min.segment.length = 0, segment.size = 0.25, box.padding = 0.4,
     seed = 21
   ) +
   # park label above the park, clear of the springs along the state line
   annotate("text", x = st_coordinates(st_centroid(zion))[1],
            y = st_coordinates(st_centroid(zion))[2] + 70000, label = "Zion NP",
-           size = 2.6, color = "#1b7837", fontface = "bold") +
+           size = PT8, color = "#1b7837", fontface = "bold") +
   scale_size_manual(values = c("1" = 1, "2-3" = 1.6, "4-9" = 2.4,
                                "10 or more" = 3.2), drop = FALSE,
                     name = "Springs: discharge values") +
@@ -264,14 +264,14 @@ pA <- ggplot() +
                                "4-9" = "#2171b5", "10 or more" = "#08306b"),
                     drop = FALSE, name = "Springs: discharge values") +
   geom_sf_label(data = state_lab, aes(label = toupper(NAME)),
-                color = "grey40", size = 2.4, fontface = "bold",
+                color = "grey40", size = PT8, fontface = "bold",
                 fill = alpha("white", 0.7), label.size = 0) +
   coord_sf(xlim = bb[c("xmin", "xmax")], ylim = bb[c("ymin", "ymax")]) +
   labs(title = "a  Springs and wells coded to the Navajo aquifer in NWIS",
        subtitle = str_c("Tan: Glen Canyon Group outcrop. Dashed blue: published ",
                         "aquifer extent\n(Upper Colorado River Basin only). ",
                         "Grey points: springs with no discharge value")) +
-  theme_paper(8) +
+  theme_esm() +
   # legends below the map, so the map takes the full panel width
   theme(axis.title = element_blank(), legend.position = "bottom",
         legend.box = "vertical", legend.margin = margin(0, 0, 0, 0),
@@ -296,10 +296,10 @@ pB <- ggplot(rec, aes(date, pmax(q_lps, floor_lps))) +
   facet_wrap(~ panel, ncol = 1, scales = "free_y") +
   labs(x = NULL, y = "Discharge (L/s)",
        title = sprintf("b  Springs with %d or more values", MIN_RECORD)) +
-  theme_paper(8) +
+  theme_esm() +
   theme(legend.position = "bottom", strip.text = element_text(hjust = 0))
 
 fig <- pA + pB + plot_layout(widths = c(1.35, 1))
-ggsave(file.path(FIG, "figS9_navajo_spring_records.png"), fig, width = 7.2,
-       height = 5.6, dpi = 450, bg = "white")
+ggsave(file.path(FIG, "figS9_navajo_spring_records.png"), fig, width = 165 / 25.4,
+       height = 135 / 25.4, dpi = 450, bg = "white")
 message("Fig. S9 written to ", FIG)

@@ -30,7 +30,7 @@ gp <- c("Weeping Rock" = "#cc3030", "Refrigerator Spring" = "#cc7020",
         "Taylor Creek Well" = "#666666", "Echo Canyon Spring" = "#2060cc")
 # Small text note at (x, y); hard-coded offsets (per mil) chosen by eye
 note <- function(x, y, label, hjust) {
-  annotate("text", x = x, y = y, label = label, hjust = hjust, size = 2.2,
+  annotate("text", x = x, y = y, label = label, hjust = hjust, size = PT8,
            family = "Arial")
 }
 
@@ -43,7 +43,7 @@ f4 <- ggplot(s2 %>% mutate(group = factor(group, levels = names(gp))),
              stroke = 0.6) +
   geom_point(data = bind_rows(snow, rain), shape = 8, size = 2.2,
              color = "#222222") +
-  note(snow$delta_18O + 0.3, snow$delta_2H - 3,
+  note(snow$delta_18O + 0.5, snow$delta_2H - 9,
        "Snow endmember (d-excess 16.8)", hjust = 0) +
   note(rain$delta_18O - 0.4, rain$delta_2H + 7,
        "Rain endmember\n(d-excess −10.3)", hjust = 1) +
@@ -58,10 +58,10 @@ f4 <- ggplot(s2 %>% mutate(group = factor(group, levels = names(gp))),
   scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 1), guide = "none") +
   coord_cartesian(xlim = c(-17, -0.5), ylim = c(-118, 2)) +
   labs(x = "δ¹⁸O (‰ VSMOW)", y = "δ²H (‰ VSMOW)") +
-  theme_paper(8) +
-  theme(legend.text = element_text(size = 6),
+  theme_esm() +
+  theme(legend.text = element_text(size = 8),
         legend.key.size = unit(0.3, "cm"))
-ggsave(file.path(FIG, "figS4_dual_isotope.png"), f4, width = 5.2, height = 3.0,
+ggsave(file.path(FIG, "figS4_dual_isotope.png"), f4, width = 140 / 25.4, height = 85 / 25.4,
        dpi = 450, bg = "white")
 
 
@@ -156,8 +156,8 @@ s1 <- ggplot(long, aes(x, value)) +
   facet_wrap(~ site + var, ncol = 4, scales = "free_y",
              labeller = function(l) list(paste0(l$site, ":\n", l$var))) +
   labs(x = "Month of sample collection (all years)", y = NULL) +
-  theme_paper(7) +
-  theme(strip.text = element_text(size = 6), legend.position = "top",
+  theme_esm() +
+  theme(legend.position = "top",
         panel.grid.major.x = element_blank())
-ggsave(file.path(FIG, "figS1_seasonal.png"), s1, width = 6.8, height = 8.2,
+ggsave(file.path(FIG, "figS1_seasonal.png"), s1, width = 165 / 25.4, height = 205 / 25.4,
        dpi = 450, bg = "white")

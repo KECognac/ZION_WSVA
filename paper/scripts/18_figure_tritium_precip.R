@@ -48,12 +48,12 @@ pa <- ggplot() +
   geom_point(data = tr, aes(date, Tritium), shape = 21, fill = "white",
              size = 1.3, stroke = 0.45) +
   annotate("text", x = lab$date, y = c(lab$modern * 2.6, lab$premodern / 1.9),
-           label = c("Modern threshold", "Premodern threshold"), size = 2.3,
+           label = c("Modern threshold", "Premodern threshold"), size = PT8,
            family = "Arial") +
-  annotate("text", x = as.Date(c("1988-11-15", "2024-06-01")),
+  annotate("text", x = as.Date(c("1988-11-15", "2021-09-01")),
            y = c(0.03, 12), label = c("1988–1989\nsamples (b)",
                                       "2025\nsamples (c)"),
-           size = 2.3, lineheight = 0.9, family = "Arial") +
+           size = PT8, lineheight = 0.9, family = "Arial") +
   scale_y_log10(limits = c(0.008, 6000), breaks = 10^(-2:3),
                 labels = tu_labels) +
   scale_x_date(limits = as.Date(c("1961-01-01", "2027-01-01")),
@@ -61,9 +61,10 @@ pa <- ggplot() +
   scale_color_manual(values = ST, name = "Precipitation") +
   labs(x = NULL, y = "Tritium (TU)",
        title = "a  Tritium in precipitation, thresholds and samples") +
-  theme_paper(7.5) +
+  theme_esm() +
   theme(legend.position = "top", legend.key.width = unit(0.5, "cm"),
-        legend.margin = margin(0, 0, 0, 0))
+        legend.margin = margin(0, 0, 0, 0)) +
+  guides(color = guide_legend(nrow = 2))
 
 
 # ---- (b, c) Samples by site against the thresholds on their dates -----------
@@ -119,28 +120,28 @@ site_panel <- function(per, sites, labels, ylim, title, show_y = TRUE) {
       guide = if (per == "2025") "none" else "legend"
     ) +
     labs(x = NULL, y = if (show_y) "Tritium (TU)" else NULL, title = title) +
-    theme_paper(7.5) +
+    theme_esm() +
     theme(panel.grid.major.x = element_blank())
 }
 
 pb <- site_panel(
   "1988-89", REPEAT_SPRINGS,
-  c("Echo Canyon\nSpring", "Weeping\nRock", "Upper\nGrotto",
+  c("Echo\nCanyon\nSpring", "Weeping\nRock", "Upper\nGrotto",
     "Refrigerator\nSpring", "Larry's\nGrotto"),
   c(0.06, 60), "b  1988–1989 samples"
 )
 pc <- site_panel(
   "2025", c(ZC_2025, KOLOB),
-  c("Birch\nSpring", "East Entrance\nWell", "Lower\nGrotto",
-    "Taylor Creek\nWell (Kolob)"),
+  c("Birch\nSpring", "East\nEntrance\nWell", "Lower\nGrotto",
+    "Taylor\nCreek Well\n(Kolob)"),
   c(0.008, 3), "c  2025 samples"
 )
 
-fig <- pa / (pb + pc + plot_layout(widths = c(1.25, 1), guides = "collect") &
+fig <- pa / (pb + pc + plot_layout(widths = c(1.55, 1), guides = "collect") &
                theme(legend.position = "bottom", legend.box = "vertical",
                      legend.margin = margin(0, 0, 0, 0),
                      legend.spacing.y = unit(0.05, "cm"))) +
   plot_layout(heights = c(1.15, 1))
-ggsave(file.path(FIG, "fig_tritium_precip_thresholds.png"), fig, width = 7.2,
-       height = 5.8, dpi = 450, bg = "white")
+ggsave(file.path(FIG, "fig_tritium_precip_thresholds.png"), fig, width = 165 / 25.4,
+       height = 150 / 25.4, dpi = 450, bg = "white")
 message("Tritium precipitation figure written to ", FIG)

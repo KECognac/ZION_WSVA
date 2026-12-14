@@ -291,7 +291,7 @@ pa <- ggplot(ann, aes(wy, bf_mm)) +
        caption = paste0("Blue: river only; dashed: published record including ",
                         "the Springdale Canal (WY1969-1989); band: BFImax ",
                         "0.5-0.8")) +
-  theme_paper()
+  theme_esm()
 
 pb <- ggplot(dd, aes(wy)) +
   geom_hline(yintercept = 0, color = "grey60", linewidth = 0.3) +
@@ -302,7 +302,7 @@ pb <- ggplot(dd, aes(wy)) +
                      name = NULL) +
   labs(x = "Water year", y = "Standardized anomaly",
        title = "b  Baseflow and climatic water balance, WY1980-2025") +
-  theme_paper() +
+  theme_esm() +
   theme(legend.position = "bottom")
 
 pc <- ggplot(mem %>% filter(response == "Baseflow (Eckhardt)",
@@ -318,11 +318,11 @@ pc <- ggplot(mem %>% filter(response == "Baseflow (Eckhardt)",
   labs(x = "Climate averaged over the preceding k water years",
        y = "Spearman correlation with annual baseflow",
        title = "c  Memory of baseflow") +
-  theme_paper() +
+  theme_esm() +
   theme(legend.position = "bottom")
 
 ggsave(file.path(FIG, "figS8_baseflow_climate.png"), pa / (pb | pc),
-       width = 7.2, height = 6.8, dpi = 300, bg = "white")
+       width = 165 / 25.4, height = 160 / 25.4, dpi = 450, bg = "white")
 
 
 # ---- Checks -----------------------------------------------------------------
