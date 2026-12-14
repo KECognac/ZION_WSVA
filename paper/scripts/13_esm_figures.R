@@ -170,12 +170,13 @@ lines_b <- bind_rows(
            model = sprintf("Age model, young water %d yr", Ty))
   })
 )
-# site means of the 1988-89 samples, excluding Echo Canyon (> 20 TU)
+# site means of the 1988-89 samples, excluding Echo Canyon (11.7 TU), which is
+# above the plotted range
 sm <- tr %>%
   filter(!is.na(Tritium), period == "1988-89") %>%
   group_by(Location) %>%
   summarise(t = mean(Tritium)) %>%
-  filter(t < 20)
+  filter(t < 4)
 model_cols <- c(
   "Primary estimate (minimum post-peak)" = "black",
   "Age model, young water 2 yr" = "#2060cc",
@@ -186,19 +187,22 @@ model_cols <- c(
 pb <- ggplot(lines_b, aes(100 * f, C, color = model)) +
   geom_hline(data = sm, aes(yintercept = t), linetype = "dashed",
              color = "grey60", linewidth = 0.3) +
-  geom_text(data = sm, aes(x = 101, y = t, label = Location),
-            inherit.aes = FALSE, hjust = 0, size = 2, color = "grey35") +
+  geom_text(data = sm, aes(x = 40, y = t + 0.1,
+                          label = recode(Location, "The Grotto" = "Upper Grotto")),
+            inherit.aes = FALSE, hjust = 1, size = 2, color = "grey35") +
   geom_line(aes(linewidth = model == PRIMARY)) +
   scale_linewidth_manual(values = c(`TRUE` = 0.9, `FALSE` = 0.5),
                          guide = "none") +
   scale_color_manual(values = model_cols, breaks = names(model_cols),
                      name = NULL) +
-  coord_cartesian(xlim = c(0, 100), ylim = c(0, 20), clip = "off") +
+  coord_cartesian(xlim = c(0, 40), ylim = c(0, 4)) +
   labs(x = "Young-water fraction (%)", y = "Tritium in spring water (TU)",
        title = "(b) 1988-89 samples") +
   theme_paper(7.5) +
-  theme(legend.position = "bottom", plot.margin = margin(5, 60, 5, 5),
-        legend.key.height = unit(0.3, "cm")) +
+  theme(legend.position = "bottom", plot.margin = margin(5, 8, 5, 5),
+        legend.key.height = unit(0.3, "cm"),
+        legend.text = element_text(size = 5.5),
+        legend.key.width = unit(0.4, "cm")) +
   guides(color = guide_legend(ncol = 2))
 ggsave(file.path(FIG, "figS3_tritium_models.png"),
        pa + pb + plot_layout(widths = c(1.1, 1)),

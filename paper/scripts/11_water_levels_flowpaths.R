@@ -4,7 +4,15 @@
 # The water-level surface is a thin-plate smoothing spline (mgcv::gam,
 # s(x, y, k = 20)) on a 250-m grid, fitted to these heads:
 #   - NWIS wells completed in the Navajo Sandstone (land-surface altitude minus
-#     mean depth to water);
+#     mean depth to water), except the two shallow wells at the East Entrance
+#     (70-75 m deep), whose water is perched: Utah Division of Water Rights
+#     well logs about 1 km from them show a nearby well dry to 1,306 ft (398 m)
+#     below the surface, and another, 460 ft deep and ending just above the
+#     mapped top of the Navajo, with water at the same level as the shallow
+#     wells. They are drawn on the maps but not fitted;
+#   - Utah Division of Water Rights wells open in the Navajo with a water
+#     level (well 3060; well logs cached by 02). Well 5218 is the NWIS East
+#     Entrance Well; its 2026 level is compared with the 1962 NWIS value;
 #   - spring emergence points picked on Google Earth imagery, at their Google
 #     Earth elevation (springs emerge where the water table meets the land
 #     surface). The three points K. Cognac labelled "Upper Spring Emergence"
@@ -32,6 +40,7 @@
 #
 # Outputs
 #   derived: navajo_head_gradient_azimuth.csv, navajo_wells_in_fig6.csv,
+#            utah_wells_east_zion.csv (the Utah wells and their checks),
 #            spring_heads.csv (all non-well heads used),
 #            fig_flow_panels.rds (panels a and b for Fig. 7,
 #            assembled in 19_spring_emergence_band.R)
@@ -116,10 +125,10 @@ yf <- read_csv(file.path(DER, "tritium_samples.csv"), show_col_types = FALSE) %>
 expect <- tribble(
   ~Location,               ~pct,
   "Echo Canyon Spring",    100,
-  "Weeping Rock",          73,
-  "The Grotto",            48,
-  "Refrigerator Spring",   33,
-  "Larry's Grotto",        10,
+  "Weeping Rock",          15,   # 1988-89 values revised Dec 2026 (pCi/L to TU)
+  "The Grotto",            7,
+  "Refrigerator Spring",   4,
+  "Larry's Grotto",        0,
   "Birch Spring",          0,
   "East Entrance Well",    1,
   "Lower Grotto Sandtrap", 0
@@ -139,13 +148,114 @@ sites <- sg %>%
 
 # ---- (a) Water-level surface ------------------------------------------------
 
-# Navajo wells with a mean water level: head = land surface - depth to water
-w <- read_csv(ext_path("nwis_navajo_wells.csv"), show_col_types = FALSE,
-              col_types = cols(site_no = col_character())) %>%
+# Point types on the maps (the first two are fitted)
+NWIS_WELL <- "Navajo well (NWIS)"
+UTAH_WELL <- "Navajo well (Utah DWR)"
+PERCHED <- "Perched water (well; not used)"
+
+# hard-coded: the two shallow NWIS wells at the East Entrance (70-75 m deep),
+# whose water is perched (see the header and the Utah wells below)
+PERCHED_NWIS <- c("371420112495501", "371420112495502")
+
+# NWIS Navajo wells with a mean water level: head = land surface - depth to
+# water
+w_nwis <- read_csv(ext_path("nwis_navajo_wells.csv"), show_col_types = FALSE,
+                   col_types = cols(site_no = col_character())) %>%
   filter(!is.na(gw_alt_ft)) %>%
   st_as_sf(coords = c("dec_long_va", "dec_lat_va"), crs = 4269) %>%
   st_transform(UTM) %>%
-  mutate(head_m = gw_alt_ft * 0.3048, type = "Navajo well (NWIS)")
+  mutate(name = station_nm, source = "USGS NWIS",
+         head_m = gw_alt_ft * 0.3048,
+         date = as.Date(last),
+         type = if_else(site_no %in% PERCHED_NWIS, PERCHED, NWIS_WELL))
+
+# Utah Division of Water Rights wells (UTAH_WELL_WINS in 00_setup.R): depths
+# and water levels from the well-log pages; land surface from 3DEP (one well
+# is just outside the 8-m canyon DEM)
+dem_w <- rast(ext_path("dem_canyon_z14.tif"))
+names(dem_w) <- "elev"
+uw <- read_csv(ext_path("utah_well_logs/well_locations.csv"),
+               show_col_types = FALSE) %>%
+  left_join(read_csv(ext_path("utah_well_logs/well_elevations_3dep.csv"),
+                     show_col_types = FALSE), by = "WIN") %>%
+  mutate(log = map(WIN, ~ read_utah_well_log(
+    ext_path(sprintf("utah_well_logs/%s.html", .x)))),
+    finished_ft = map_dbl(log, ~ .x$features$finished_ft[1]),
+    intake_ft = map_dbl(log, ~ .x$features$intake_ft[1]),
+    # recorded levels only ("no water" is entered as a depth of 0)
+    level_ft = map_dbl(log, ~ median(.x$levels$depth_ft[.x$levels$depth_ft > 0])),
+    date = map(log, function(l) {
+      d <- l$levels$date[l$levels$depth_ft > 0]
+      if (length(d) == 0) as.Date(NA) else min(d)
+    }) %>%
+      reduce(c),
+    comments = map_chr(log, ~ str_c(.x$comments, collapse = " | "))) %>%
+  select(-log) %>%
+  st_as_sf(coords = c("Longitude", "Latitude"), crs = 4326) %>%
+  st_transform(UTM) %>%
+  mutate(elev_m = elev_3dep_m,
+         head_m = elev_m - level_ft * 0.3048,
+         # open interval: from the intake to the bottom of the well (a well
+         # with no intake depth is taken as open from the surface)
+         open_top_m = elev_m - intake_ft * 0.3048,
+         open_bot_m = elev_m - finished_ft * 0.3048)
+stopifnot(!anyNA(uw$elev_m))
+
+# Check against the mapped top of the Navajo (Navajo-Temple Cap contact),
+# plane fitted within 3 km as in 16; the base is not mapped near these wells
+top_pts <- contact_points(
+  st_intersection(st_boundary(geo %>% filter(str_detect(GLG_SYM, "^Jn")) %>%
+                                st_union()),
+                  st_boundary(geo %>% filter(str_detect(GLG_SYM, "^Jt")) %>%
+                                st_union())) %>%
+    st_collection_extract("LINESTRING") %>%
+    st_union(),
+  dem_w, 40)
+uw <- uw %>%
+  bind_cols(contact_plane_fit(uw, top_pts, 3000) %>%
+              select(navajo_top_m = contact_elev_m))
+
+# hard-coded roles, from the check printed below and the driller's comments:
+#   5218    the NWIS East Entrance Well (same place and depth); not added again
+#   3060    open in the Navajo, well below its top: a Navajo head
+#   428956  dry to 1,306 ft, "good water" at 1,580 ft when deepened in 2014:
+#           no water level, so not a head
+#   439120  ends just above the top of the Navajo, water at the level of the
+#           shallow NWIS wells: perched
+UTAH_ROLE <- c(`5218` = "NWIS East Entrance Well", `3060` = UTAH_WELL,
+               `428956` = "Dry to 1,306 ft (no level)", `439120` = PERCHED)
+uw <- uw %>% mutate(role = UTAH_ROLE[as.character(WIN)])
+stopifnot(!anyNA(uw$role))
+print(as.data.frame(uw %>% st_drop_geometry() %>%
+  transmute(WIN, role, elev_m = round(elev_m), finished_ft, intake_ft,
+            open_top_m = round(open_top_m), open_bot_m = round(open_bot_m),
+            navajo_top_m = round(navajo_top_m), level_ft, date,
+            head_m = round(head_m))))
+uw %>%
+  mutate(utm_x = st_coordinates(.)[, 1], utm_y = st_coordinates(.)[, 2]) %>%
+  st_drop_geometry() %>%
+  write_csv(file.path(DER, "utah_wells_east_zion.csv"))
+
+# Well 5218 is the NWIS East Entrance Well: same place, same depth (925 ft),
+# and its 2026 level matches the 1962 NWIS head
+eew <- w_nwis %>% filter(site_no == "371400112523001")
+u5218 <- uw %>% filter(WIN == 5218)
+check_close(as.numeric(st_distance(eew, u5218)), 0, 100,
+            "well 5218 at the NWIS East Entrance Well (m apart)")
+check_close(u5218$finished_ft, eew$well_depth_va, 0,
+            "well 5218 depth = East Entrance Well depth (ft)")
+check_close(u5218$head_m, eew$head_m, 5,
+            "East Entrance Well head, 2026 (Utah) vs 1962 (NWIS), m")
+
+# all wells drawn on the maps; the fitted ones are NWIS_WELL and UTAH_WELL
+w <- bind_rows(
+  w_nwis %>% select(name, source, head_m, date, type),
+  uw %>%
+    filter(role %in% c(UTAH_WELL, PERCHED)) %>%
+    transmute(name = str_c("Utah well ", WIN), source = "Utah DWR", head_m,
+              date, type = role)
+)
+w_fit <- w %>% filter(type %in% c(NWIS_WELL, UTAH_WELL))
 
 # Sampled springs at their land-surface elevation (Birch and Refrigerator at
 # their emergence points, with Google Earth elevations; see site_locations()).
@@ -207,7 +317,7 @@ spring_heads <- bind_rows(
                          head_m, source = "River (8-m DEM elevation)")
 )
 pts <- bind_rows(
-  w %>% select(head_m, type),
+  w_fit %>% select(head_m, type),
   spring_heads %>% transmute(head_m, type = "Spring (land-surface elevation)")
 )
 # points drawn on the maps: wells and the sampled springs, as before
@@ -321,8 +431,7 @@ write_csv(az, file.path(DER, "navajo_head_gradient_azimuth.csv"))
 w_in <- w %>% st_filter(st_as_sfc(bb_a), .predicate = st_within)
 used <- w_in %>%
   st_drop_geometry() %>%
-  select(site_no, station_nm, alt_va, dtw_ft_mean, n_meas, first, last,
-         gw_alt_ft, head_m)
+  select(name, source, type, date, head_m)
 print(used)
 write_csv(used, file.path(DER, "navajo_wells_in_fig6.csv"))
 spring_heads %>%
@@ -395,6 +504,11 @@ legend_df <- tibble(what = rep(names(lcols), each = 2),
                     x = rep(c(0, 1), length(lcols)), y = 0)
 hurricane_xy <- st_coordinates(st_centroid(hurricane %>% summarise()))
 
+well_labels <- lab_pt(w_in) %>%
+  # perched wells are marked by their symbol (legend), not in the label
+  mutate(lab = format(round(head_m), big.mark = ","),
+         east_entrance = x > 330000 & y < 4125000)
+
 pA <- ggplot() +
   geom_raster(data = hs_df, aes(x, y, alpha = hs), fill = "grey20",
               show.legend = FALSE) +
@@ -421,10 +535,20 @@ pA <- ggplot() +
             linewidth = 0.6, key_glyph = "path") +
   geom_sf(data = pts_map, aes(shape = type), fill = "white", color = "black",
           size = 1.5, stroke = 0.4) +
+  # well heads; the five wells near the East Entrance (hard-coded box, UTM m)
+  # get their own labels, kept south of the east flow arrow
   ggrepel::geom_text_repel(
-    data = lab_pt(w_in), aes(x, y, label = format(round(head_m), big.mark = ",")),
+    data = well_labels %>% filter(!east_entrance),
+    aes(x, y, label = lab), lineheight = 0.85,
     size = 2.3, family = "Arial", fontface = "bold", min.segment.length = 0.2,
     segment.size = 0.2, box.padding = 0.35, seed = 2
+  ) +
+  ggrepel::geom_text_repel(
+    data = well_labels %>% filter(east_entrance),
+    aes(x, y, label = lab), lineheight = 0.85,
+    size = 2.3, family = "Arial", fontface = "bold", min.segment.length = 0.2,
+    segment.size = 0.2, box.padding = 0.3, force = 2, max.overlaps = Inf,
+    ylim = c(NA, 4125000), seed = 5
   ) +
   annotate("label", x = arr$x[3] - 900, y = bb_a[4] - 1200, hjust = 1,
            vjust = 1, size = 2.3, family = "Arial", label.size = 0,
@@ -439,8 +563,9 @@ pA <- ggplot() +
     values = c("Land above 2,400 m (candidate recharge area)" = "#e0b040"),
     name = NULL
   ) +
-  scale_shape_manual(values = c("Navajo well (NWIS)" = 24,
-                                "Spring (land-surface elevation)" = 21),
+  scale_shape_manual(values = setNames(c(24, 25, 4, 21),
+                                       c(NWIS_WELL, UTAH_WELL, PERCHED,
+                                         "Spring (land-surface elevation)")),
                      name = NULL) +
   scale_color_manual(values = lcols, name = NULL, breaks = names(lcols),
                      limits = names(lcols)) +
@@ -522,7 +647,7 @@ pB <- pB +
   )
 
 # Panels for main-text Fig. 7 (assembled in 19_spring_emergence_band.R): panel
-# a without the interpolated contours, which rest on five wells; both panels
+# a without the interpolated contours, which rest on a few wells; both panels
 # are saved as ggplot objects.
 is_cnt <- map_lgl(pA$layers, ~ identical(.x$data, cnt) || identical(.x$data, cnt_lab))
 stopifnot(sum(is_cnt) == 2)
@@ -572,14 +697,14 @@ method_panel <- function(cnt, title, subtitle, bb, lon_breaks = waiver()) {
                   label.size = 0, fill = alpha("white", 0.75),
                   label.padding = unit(0.04, "lines")) +
     geom_sf(data = pts %>% mutate(type = if_else(
-              type == "Navajo well (NWIS)", "Navajo well (NWIS)",
+              type %in% c(NWIS_WELL, UTAH_WELL), "Navajo well",
               "Spring emergence or river at the Navajo-Kayenta contact")),
             aes(shape = type), fill = "white", color = "black", size = 1.3,
             stroke = 0.4) +
     geom_sf(data = crossing_points(cnt) %>%
               mutate(what = "Contour crossing the river"),
             aes(color = what), size = 1.6) +
-    scale_shape_manual(values = c("Navajo well (NWIS)" = 24,
+    scale_shape_manual(values = c("Navajo well" = 24,
                                   "Spring emergence or river at the Navajo-Kayenta contact" = 21),
                        name = NULL) +
     scale_color_manual(values = c("Contour crossing the river" = "#d7301f"),

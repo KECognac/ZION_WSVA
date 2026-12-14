@@ -1,0 +1,18 @@
+# Draft (2026-12-12): add co-authors of the shared NPS code in src/ if they should be listed, ORCIDs,
+# the Zenodo DOI, version and release date when the release is made.
+cff-version: 1.2.0
+message: "If you use this code, please cite the paper below and this software."
+title: "ZION_WSVA: tracer and spring analyses for Zion Canyon, Utah"
+type: software
+authors:
+  - family-names: Cognac
+    given-names: Kristen
+repository-code: "https://github.com/KECognac/ZION_WSVA"
+abstract: >-
+  R and Python scripts for the tritium, carbon-14, stable-isotope and major-ion analyses of the
+  Zion Canyon springs, spring emergence and baseflow analyses, and the figures and tables of the
+  merged paper (paper/README.md maps each to its script).
+keywords: [tritium, carbon-14, stable isotopes, springs, Navajo Sandstone, Zion National Park]
+# license: to be chosen
+# doi: to be added from Zenodo
+# preferred-citation: the Hydrogeology Journal paper, once accepted

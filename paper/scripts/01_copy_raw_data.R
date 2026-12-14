@@ -38,7 +38,6 @@ files <- c(
   "Carbon_14/final_water_chemistry_mmolL.csv",
   "Carbon_14/group_average_chemistry_mmolL.csv",
   "Carbon_14/scenario_definitions.csv",
-  "Carbon_14/new_samples_c14_correction.csv",
   "Carbon_14/ZION East Entrance Well-Radiocarbon Dating Report.pdf",
   "Carbon_14/ZION Lower Grotto-Radiocarbon Dating Report.pdf",
   "Carbon_14/Zion_Carbon14_Methods.docx",

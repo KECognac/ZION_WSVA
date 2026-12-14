@@ -33,12 +33,24 @@ params:
   # half-width of the gaps bridged between outcrop and wells (km)
   extent_point_km: 5
   extent_close_km: 25
+  # change in head: early heads are from this year or before, late heads from
+  # this year or after
+  early_end_year: 1990
+  late_start_year: 2005
+  # change in spring discharge: springs need at least min_meas_plot values
+  # spanning at least this many years
+  q_change_min_years: 10
 ---
 
 ```{r setup, include = FALSE}
 # Knit from anywhere: every path below is relative to the repository root
-# (ZION_WSVA/), two levels above this file.
-knitr::opts_knit$set(root.dir = normalizePath(file.path(getwd(), "..", "..")))
+# (ZION_WSVA/), two levels above this file. The root is found from the
+# location of this .Rmd, not the working directory, so it works whatever
+# RStudio's "Knit Directory" setting is.
+rmd_dir <- dirname(knitr::current_input(dir = TRUE))
+repo_root <- normalizePath(file.path(rmd_dir, "..", ".."))
+stopifnot(file.exists(file.path(repo_root, "paper/scripts/00_setup.R")))
+knitr::opts_knit$set(root.dir = repo_root)
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
                       fig.width = 8, fig.height = 6, dpi = 150)
 ```
@@ -903,6 +915,9 @@ dtw %>% count(source, wells = n_distinct(monitoring_location_id),
 ## Head at each well
 
 One head per well: the median of its NAVD88 heads over the whole record. The
+two shallow NWIS wells at the East Entrance of Zion are left out (their water
+is perched; Utah Division of Water Rights well logs), and one Utah Division of
+Water Rights well open in the Navajo east of Zion is added (from script 11). The
 range of heads at each well is kept to show how much a single value hides
 (pumping, for example around the Black Mesa well fields, has lowered some
 wells by tens of metres).
@@ -921,6 +936,24 @@ heads <- wells %>%
                 head_range_m = max(value_m) - min(value_m), .groups = "drop"),
     by = "monitoring_location_id"
   )
+
+# hard-coded: the two shallow NWIS wells at the East Entrance of Zion (70-75 m
+# deep), whose water is perched above the Navajo water table (Utah Division of
+# Water Rights well logs; see paper/scripts/11_water_levels_flowpaths.R)
+PERCHED_WELLS <- c("USGS-371420112495501", "USGS-371420112495502")
+heads <- heads %>% filter(!monitoring_location_id %in% PERCHED_WELLS)
+
+# Utah Division of Water Rights well open in the Navajo east of Zion (written
+# by script 11; run it first)
+utah_heads <- read_csv(file.path(DER, "utah_wells_east_zion.csv"),
+                       show_col_types = FALSE) %>%
+  filter(role == "Navajo well (Utah DWR)") %>%
+  st_as_sf(coords = c("utm_x", "utm_y"), crs = UTM) %>%
+  st_transform(ALBERS) %>%
+  transmute(monitoring_location_id = str_c("UTDWR-", WIN),
+            name = str_c("Utah well ", WIN), state = "Utah", n_levels = 1L,
+            first = date, last = date, head_m, head_range_m = 0)
+heads <- bind_rows(heads, utah_heads)
 
 heads %>%
   st_drop_geometry() %>%
@@ -1085,6 +1118,34 @@ zion_heads %>%
   st_drop_geometry() %>%
   count(source, name = "points")
 ```
+
+### Springs Stewardship Institute database (checked, not used)
+
+We screened the Springs Stewardship Institute spring database (downloaded 19
+November 2026, `springdata_20261119140218.csv`, 9,362 springs in the five
+states) for springs at the Navajo-Kayenta contact that could add head points
+to the contoured area around Zion. We kept the 546 springs within 15 km of the
+head points between St George, Kanab and the Arizona Strip. None was
+immediately useful:
+
+- **Inside the Zion geologic map,** which separates the Navajo from the
+  Kayenta, 70 springs fall on the map. Most sit on landslide, talus or alluvial
+  deposits, which do not mark the Navajo water table. Only Weeping Rock and
+  Falling Water lie on the contact, and both are within 200 m of emergence
+  points already used here.
+- **Outside the Zion map,** 253 springs lie on or within 500 m of Glen Canyon
+  Group outcrop, 16 of them within 250 m of an existing head point. The state
+  geologic maps do not separate the Navajo from the Kayenta, so the contact
+  cannot be placed. Only 3 of the 253 springs are tagged Navajo or
+  Navajo-Kayenta in the database's own geology field.
+- **Location quality is limited.** Of the 253, 208 were imported in bulk from
+  the National Hydrography Dataset, with positions taken from topographic-map
+  symbols. Only 10 have a recorded position error, and none has a checked
+  elevation.
+
+Using these springs would need a geologic map that separates the Navajo from
+the Kayenta across the St George-Kanab area, and the same elevation and
+perched-spring checks applied to the USGS springs above.
 
 ## Head contours
 
@@ -1864,7 +1925,7 @@ either limit is open-ended.
 ```{r isotope-elevation, fig.height = 5}
 D_EXCESS_MIN <- 0
 
-iso_all <- read_csv(raw_path("isotope.csv"), show_col_types = FALSE) %>%
+iso_all <- read_csv(master_path("samples_isotopes.csv"), show_col_types = FALSE) %>%
   mutate(loc = str_trim(str_remove(replace_na(Location, ""), ",.*")),
          d_excess = delta_2H - 8 * delta_18O)
 
@@ -2172,6 +2233,435 @@ ggplot() +
        subtitle = "Tan: Glen Canyon Group outcrop. Grey: other Navajo wells.") +
   theme_void(base_size = 9) +
   theme(plot.background = element_rect(fill = "white", color = NA))
+```
+
+## Change in head and spring discharge
+
+Exploratory. Two head surfaces are fitted the same way as the contour map
+(wells, NWIS springs and Zion springs; same spline and mask), for an early
+period (`r params$early_end_year` and before) and a late one
+(`r params$late_start_year` onward). Only wells with NAVD88 heads in both
+periods change between the two surfaces: each gets the median of its early
+heads in the first and of its late heads in the second. Every other point keeps
+the single head of the contour map in both, so the difference between the two
+surfaces (late minus early) comes from the wells with records in both periods
+alone. It is shown only within `r params$contour_mask_km` km of one of them.
+
+Spring discharge is compared within each spring's own record, because few
+springs were measured in both head periods. Springs with at least
+`r params$min_meas_plot` values spanning at least
+`r params$q_change_min_years` years are split at the middle of their record,
+and the median of the second half is compared with that of the first.
+
+Both comparisons are coarse. Early and late heads at a well can rest on one
+measurement each, and some may be pumping levels. The two halves of a spring
+record can hold very different numbers of values, measured by different
+methods (field measurement, water-quality sample). Neither is a trend test.
+
+```{r head-change}
+# heads (m, NAVD88) of each well in the two periods
+period_heads <- wl_field %>%
+  filter(parameter_code == "62611",
+         monitoring_location_id %in% heads$monitoring_location_id) %>%
+  mutate(period = case_when(
+    lubridate::year(date) <= params$early_end_year ~ "early",
+    lubridate::year(date) >= params$late_start_year ~ "late"
+  )) %>%
+  filter(!is.na(period)) %>%
+  group_by(monitoring_location_id, period) %>%
+  summarise(head_m = median(value_m), n = n(), .groups = "drop") %>%
+  pivot_wider(names_from = period, values_from = c(head_m, n)) %>%
+  # only wells with heads in both periods change between the surfaces
+  filter(!is.na(head_m_early), !is.na(head_m_late)) %>%
+  mutate(change_m = head_m_late - head_m_early)
+
+# Head points of the contour map with the period heads swapped in
+period_points <- function(col) {
+  head_pts %>%
+    left_join(period_heads %>% select(monitoring_location_id, new = all_of(col)),
+              by = "monitoring_location_id") %>%
+    mutate(head_m = coalesce(new, head_m)) %>%
+    select(-new)
+}
+fit_early <- fit_heads(period_points("head_m_early"))
+fit_late <- fit_heads(period_points("head_m_late"))
+
+# wells with heads in both periods, as points
+change_wells <- heads %>%
+  select(monitoring_location_id, name, state) %>%
+  inner_join(period_heads, by = "monitoring_location_id")
+
+# late minus early on the contour grid, near the wells with both periods
+change_grid <- grid %>%
+  mutate(near_change_km = nearest_km(grid_sf, change_wells),
+         change_m = if_else(near_change_km <= params$contour_mask_km,
+                            predict_heads(fit_late, x, y) -
+                              predict_heads(fit_early, x, y),
+                            NA_real_)) %>%
+  filter(!is.na(change_m))
+
+change_wells %>%
+  st_drop_geometry() %>%
+  mutate(change = cut(change_m, c(-Inf, -10, -3, 3, 10, Inf),
+                      labels = c("down > 10 m", "down 3-10 m", "within 3 m",
+                                 "up 3-10 m", "up > 10 m"))) %>%
+  count(state, change) %>%
+  pivot_wider(names_from = change, values_from = n, values_fill = 0) %>%
+  knitr::kable()
+
+# the largest changes
+change_wells %>%
+  st_drop_geometry() %>%
+  arrange(change_m) %>%
+  slice(c(1:8, (n() - 3):n())) %>%
+  select(name, state, n_early, head_m_early, n_late, head_m_late, change_m) %>%
+  knitr::kable(digits = 1)
+```
+
+```{r discharge-change}
+q_change <- q %>%
+  group_by(monitoring_location_id, name, state) %>%
+  filter(n() >= params$min_meas_plot,
+         as.numeric(max(date) - min(date)) / 365.25 >=
+           params$q_change_min_years) %>%
+  mutate(second_half = date >= min(date) + (max(date) - min(date)) / 2) %>%
+  summarise(first = min(date), last = max(date),
+            n_first = sum(!second_half), n_second = sum(second_half),
+            q_first_lps = median(q_lps[!second_half]),
+            q_second_lps = median(q_lps[second_half]), .groups = "drop") %>%
+  mutate(
+    change_pct = 100 * (q_second_lps / q_first_lps - 1),
+    # a first-half median of zero has no percent change
+    direction = case_when(q_second_lps < q_first_lps ~ "Decreased",
+                          q_second_lps > q_first_lps ~ "Increased",
+                          TRUE ~ "No change")
+  )
+
+q_change %>%
+  arrange(change_pct) %>%
+  mutate(across(c(q_first_lps, q_second_lps), ~ signif(.x, 3))) %>%
+  select(name, state, first, last, n_first, q_first_lps, n_second,
+         q_second_lps, change_pct, direction) %>%
+  knitr::kable(digits = 0)
+
+# springs as points, in the same projection as the maps
+q_change_sf <- springs %>%
+  select(monitoring_location_id) %>%
+  inner_join(q_change, by = "monitoring_location_id")
+```
+
+```{r change-map, fig.height = 9}
+CHANGE_LIMIT_M <- 40   # color scale limit (m)
+
+# frame: the wells and springs compared, with a margin
+bb_change <- st_bbox(st_buffer(st_union(c(st_geometry(change_wells),
+                                          st_geometry(q_change_sf))), 30000))
+
+ggplot() +
+  geom_sf(data = states, fill = "grey97", color = "grey40") +
+  extent_layers +
+  geom_raster(data = change_grid, aes(x, y, fill = change_m)) +
+  geom_sf(data = navajo_outcrop, fill = NA, color = "#a0663a",
+          linewidth = 0.15) +
+  geom_sf(data = change_wells, aes(fill = change_m), shape = 21, size = 1.8,
+          stroke = 0.3) +
+  # springs: down-pointing triangles for decreased discharge
+  geom_sf(data = q_change_sf, aes(shape = direction), size = 3, fill = "black",
+          color = "black", stroke = 0.5) +
+  scale_shape_manual(values = c(Decreased = 25, Increased = 24,
+                                "No change" = 22),
+                     name = "Spring discharge,\nsecond vs first half") +
+  # red is a decline, blue a rise; fixed symmetric limits so zero is white and
+  # one large single-measurement change does not wash out the rest (values
+  # beyond the limits take the end color)
+  scale_fill_distiller(palette = "RdBu", direction = 1,
+                       limits = c(-1, 1) * CHANGE_LIMIT_M,
+                       oob = scales::squish,
+                       name = sprintf(paste0("Head change (m),\n%d+ minus %d ",
+                                             "and before\n(capped at ±%d)"),
+                                      params$late_start_year,
+                                      params$early_end_year,
+                                      CHANGE_LIMIT_M)) +
+  context_layers +
+  state_labels(bb_change[c("xmin", "xmax")], bb_change[c("ymin", "ymax")]) +
+  coord_sf(xlim = bb_change[c("xmin", "xmax")],
+           ylim = bb_change[c("ymin", "ymax")]) +
+  labs(x = NULL, y = NULL,
+       title = "Change in Navajo aquifer head and spring discharge",
+       subtitle = sprintf(paste(
+         "Surface: late minus early head surface, within %d km of the %d wells",
+         "with heads in both periods (circles).\nTriangles: the %d springs with",
+         "%d+ discharge values over %d+ years. Brown outline: outcrop."),
+         params$contour_mask_km, nrow(change_wells), nrow(q_change_sf),
+         params$min_meas_plot, params$q_change_min_years)) +
+  theme_paper(9)
+```
+
+## Export for groundwater modelling
+
+The water levels, heads, spring data and map layers of this document are
+written to `data/park/ZION/paper/data/navajo_model_inputs/`, for building and
+calibrating a groundwater model of the Navajo aquifer. The folder's README
+describes every file. Nothing here is new analysis: each table is an object
+built above, with coordinates and flags added.
+
+```{r export-model-inputs}
+MODEL_DIR <- file.path(DATA, "navajo_model_inputs")
+dir.create(MODEL_DIR, showWarnings = FALSE)
+
+# hard-coded: limits of the recommended core model domain (WGS84 degrees).
+# West: the Hurricane fault. East: the Sevier fault and, south of its mapped
+# tip, the meridian DOMAIN_EAST (east of the Kanab-area wells). South and
+# north: the parallels DOMAIN_SOUTH (south of the Navajo erosional edge) and
+# DOMAIN_NORTH (Markagunt Plateau). A starting frame, to be refined.
+DOMAIN_SOUTH <- 36.95
+DOMAIN_NORTH <- 37.80
+DOMAIN_EAST <- -112.30
+
+# One longitude per 0.01 deg of latitude along a fault (median of its strands),
+# from south to north, within lat_lim
+fault_trace <- function(fault, lat_lim) {
+  st_coordinates(st_transform(fault, 4326)) %>%
+    as_tibble() %>%
+    filter(between(Y, lat_lim[1], lat_lim[2])) %>%
+    group_by(lat = round(Y, 2)) %>%
+    summarise(lon = median(X), .groups = "drop") %>%
+    arrange(lat)
+}
+hur <- fault_trace(hurricane, c(DOMAIN_SOUTH, DOMAIN_NORTH))
+sev <- fault_trace(sevier, c(DOMAIN_SOUTH, DOMAIN_NORTH))
+# ring: up the Hurricane fault, north edge, down the Sevier fault, east along
+# its southern tip to DOMAIN_EAST, south edge, back to the start
+ring <- bind_rows(
+  tibble(lon = hur$lon[1], lat = DOMAIN_SOUTH),
+  hur,
+  tibble(lon = last(hur$lon), lat = DOMAIN_NORTH),
+  tibble(lon = last(sev$lon), lat = DOMAIN_NORTH),
+  arrange(sev, desc(lat)),
+  tibble(lon = DOMAIN_EAST, lat = first(sev$lat)),
+  tibble(lon = DOMAIN_EAST, lat = DOMAIN_SOUTH),
+  tibble(lon = hur$lon[1], lat = DOMAIN_SOUTH)
+)
+model_domain <- st_sfc(st_polygon(list(as.matrix(ring[, c("lon", "lat")]))),
+                 crs = 4326) %>%
+  st_make_valid()
+
+# Add WGS84 longitude and latitude to an sf table and drop the geometry
+with_lonlat <- function(x) {
+  x <- st_transform(x, 4326)
+  x %>%
+    mutate(longitude = st_coordinates(x)[, 1],
+           latitude = st_coordinates(x)[, 2]) %>%
+    st_drop_geometry()
+}
+in_model_domain <- function(x) {
+  lengths(st_intersects(st_transform(x, 4326), model_domain)) > 0
+}
+
+# 1. Wells: metadata and a steady-state head summary per well
+well_stats <- wl_field %>%
+  filter(parameter_code == "62611") %>%
+  group_by(monitoring_location_id) %>%
+  summarise(n_heads = n(), first_head = min(date), last_head = max(date),
+            head_median_m = median(value_m), head_mean_m = mean(value_m),
+            head_sd_m = sd(value_m), head_min_m = min(value_m),
+            head_max_m = max(value_m), .groups = "drop")
+model_wells <- wells %>%
+  transmute(monitoring_location_id, name = monitoring_location_name,
+            state = state_name, aquifer_code, aquifer_type_code,
+            land_surface_m = as.numeric(altitude) * FT_TO_M,
+            land_surface_datum = vertical_datum,
+            altitude_accuracy_ft = altitude_accuracy,
+            horizontal_accuracy = horizontal_positional_accuracy,
+            well_depth_m = as.numeric(well_constructed_depth) * FT_TO_M,
+            hole_depth_m = as.numeric(hole_constructed_depth) * FT_TO_M,
+            dist_outcrop_km = round(dist_outcrop_km, 2),
+            in_inferred_extent =
+              lengths(st_intersects(., navajo_extent)) > 0,
+            in_rasa_extent = lengths(st_intersects(., rasa_extent)) > 0) %>%
+  mutate(in_core_domain = in_model_domain(.)) %>%
+  left_join(well_stats, by = "monitoring_location_id") %>%
+  left_join(period_heads %>%
+              select(monitoring_location_id, head_early_m = head_m_early,
+                     head_late_m = head_m_late, change_m),
+            by = "monitoring_location_id") %>%
+  mutate(
+    perched = monitoring_location_id %in% PERCHED_WELLS,
+    steady_state_use = case_when(
+      perched ~ "exclude: perched (Utah well logs)",
+      is.na(n_heads) ~ "no NAVD88 head",
+      abs(coalesce(change_m, 0)) > 10 |
+        (head_max_m - head_min_m) > 30 ~ "use with care: head changed > 10 m or range > 30 m",
+      TRUE ~ "use"
+    )
+  ) %>%
+  with_lonlat()
+# the Utah Division of Water Rights well added to the heads above
+model_wells <- bind_rows(
+  model_wells,
+  utah_heads %>%
+    transmute(monitoring_location_id, name, state, n_heads = 1L,
+              first_head = first, last_head = last, head_median_m = head_m,
+              head_mean_m = head_m, head_min_m = head_m, head_max_m = head_m,
+              steady_state_use = "use",
+              in_core_domain = in_model_domain(.)) %>%
+    with_lonlat()
+)
+write_csv(model_wells, file.path(MODEL_DIR, "wells.csv"))
+
+# 2. Every water-level measurement: depth to water and NAVD88 head per visit
+wl_export <- wl_field %>%
+  mutate(what = if_else(parameter_code == "62611", "head_navd88_m",
+                        "depth_to_water_m")) %>%
+  group_by(monitoring_location_id, date, what) %>%
+  summarise(value_m = mean(value_m), .groups = "drop") %>%
+  pivot_wider(names_from = what, values_from = value_m) %>%
+  left_join(model_wells %>% select(monitoring_location_id, latitude,
+                                   longitude, land_surface_m, perched),
+            by = "monitoring_location_id") %>%
+  mutate(source = "NWIS field measurement") %>%
+  arrange(monitoring_location_id, date)
+write_csv(wl_export, file.path(MODEL_DIR, "water_levels_field.csv"))
+write_csv(wl_daily, file.path(MODEL_DIR, "water_levels_daily.csv"))
+
+# 3. Spring heads: NWIS Navajo-coded springs (with the checks above) and the
+# Zion Canyon springs of this study
+model_spring_heads <- bind_rows(
+  spring_heads_all %>%
+    left_join(spring_check %>% st_drop_geometry() %>%
+                select(monitoring_location_id, wells_surface_m,
+                       above_wells_m, perched),
+              by = "monitoring_location_id") %>%
+    transmute(monitoring_location_id, name = monitoring_location_name,
+              state = state_name, type = "NWIS spring (Navajo-coded)",
+              elev_3dep_m, elev_nwis_m, horizontal_accuracy =
+                horizontal_positional_accuracy, check_status = status,
+              above_wells_surface_m = above_wells_m,
+              perched = coalesce(perched, FALSE),
+              used_in_contours = status == "Used" & !perched,
+              head_m = if_else(status == "Used", elev_3dep_m, NA_real_)),
+  zion_heads %>%
+    transmute(monitoring_location_id, name, state,
+              type = "Zion spring (this study)", check_status = source,
+              perched = FALSE, used_in_contours = TRUE, head_m)
+) %>%
+  mutate(in_core_domain = in_model_domain(.)) %>%
+  with_lonlat()
+write_csv(model_spring_heads, file.path(MODEL_DIR, "spring_heads.csv"))
+
+# 4. Spring discharge: every value and a summary per spring
+write_csv(q, file.path(MODEL_DIR, "spring_discharge_values.csv"))
+springs %>%
+  select(monitoring_location_id) %>%
+  inner_join(q_summary, by = "monitoring_location_id") %>%
+  mutate(in_core_domain = in_model_domain(.)) %>%
+  with_lonlat() %>%
+  write_csv(file.path(MODEL_DIR, "spring_discharge_summary.csv"))
+
+# 5. Zion Canyon: tracer results, Navajo-Kayenta contact (aquifer base) and
+# Navajo thickness on a 2-km grid, and the river at the contact
+thick_grid %>%
+  mutate(navajo_base_m = contact_plane_fit(thick_grid, base_pts,
+                                           PLANE_RADIUS_M)$contact_elev_m,
+         navajo_top_m = contact_plane_fit(thick_grid, top_pts,
+                                          PLANE_RADIUS_M)$contact_elev_m,
+         thickness_m = navajo_top_m - navajo_base_m) %>%
+  filter(!is.na(thickness_m), thickness_m >= MIN_THICK_M) %>%
+  with_lonlat() %>%
+  write_csv(file.path(MODEL_DIR, "zion_navajo_base_top_2km.csv"))
+
+read_csv(file.path(DER, "spring_heads.csv"), show_col_types = FALSE) %>%
+  st_as_sf(coords = c("utm_x", "utm_y"), crs = UTM) %>%
+  with_lonlat() %>%
+  write_csv(file.path(MODEL_DIR, "zion_head_points.csv"))
+
+read_csv(file.path(TAB, "table3_synthesis.csv"), show_col_types = FALSE) %>%
+  left_join(read_csv(master_path("sites.csv"), show_col_types = FALSE) %>%
+              select(Location = site, latitude, longitude, elev_ge_m),
+            by = "Location") %>%
+  write_csv(file.path(MODEL_DIR, "zion_tracer_results.csv"))
+
+# 6. Map layers (WGS84), one GeoPackage
+gpkg <- file.path(MODEL_DIR, "navajo_model_layers.gpkg")
+unlink(gpkg)
+layers <- list(
+  recommended_core_domain = model_domain,
+  navajo_extent_inferred = navajo_extent,
+  navajo_outcrop_glen_canyon = navajo_outcrop,
+  navajo_absent_older_rocks = navajo_absent,
+  navajo_extent_rasa = rasa_extent,
+  hurricane_fault = st_geometry(hurricane),
+  sevier_fault = st_geometry(sevier),
+  zion_np_boundary = st_geometry(zion)
+)
+iwalk(layers, function(g, nm) {
+  st_write(st_sf(layer = nm, geometry = st_transform(st_geometry(g), 4326)),
+           gpkg, layer = nm, quiet = TRUE)
+})
+
+# 7. Interpolated head surface (5-km grid, masked as the contour map), as a
+# starting head, not a calibration target
+terra::writeRaster(head_r, file.path(MODEL_DIR, "head_surface_5km_albers.tif"),
+                   overwrite = TRUE)
+
+# what lies in the recommended core domain
+bind_rows(
+  model_wells %>% filter(in_core_domain, !is.na(head_median_m)) %>%
+    count(what = str_c("wells with a head: ", steady_state_use)),
+  model_spring_heads %>% filter(in_core_domain, used_in_contours) %>%
+    count(what = str_c("spring heads used: ", type)),
+  tibble(what = "springs with discharge values",
+         n = sum(read_csv(file.path(MODEL_DIR, "spring_discharge_summary.csv"),
+                          show_col_types = FALSE)$in_core_domain))
+) %>%
+  knitr::kable(caption = "Data in the recommended core domain")
+
+list.files(MODEL_DIR)
+```
+
+```{r export-domain-map, fig.height = 8}
+# map of the recommended core domain and the data in and around it
+domain_albers <- st_transform(model_domain, ALBERS)
+bb_dom <- st_bbox(st_buffer(domain_albers, 25000))
+well_pts <- model_wells %>%
+  filter(!is.na(head_median_m)) %>%
+  st_as_sf(coords = c("longitude", "latitude"), crs = 4326) %>%
+  st_transform(ALBERS)
+spring_pts_used <- model_spring_heads %>%
+  filter(used_in_contours) %>%
+  st_as_sf(coords = c("longitude", "latitude"), crs = 4326) %>%
+  st_transform(ALBERS)
+
+domain_map <- ggplot() +
+  geom_sf(data = states, fill = "grey97", color = "grey40") +
+  geom_sf(data = navajo_absent, fill = "grey55", color = NA) +
+  geom_sf(data = navajo_outcrop, fill = "#e8b48a", color = NA) +
+  geom_sf(data = domain_albers, fill = NA, color = "black", linewidth = 0.8,
+          linetype = "dashed") +
+  geom_sf(data = st_geometry(zion), fill = NA, color = "#1b7837",
+          linewidth = 0.6) +
+  geom_sf(data = st_geometry(hurricane), color = "#b2182b", linewidth = 0.6) +
+  geom_sf(data = st_geometry(sevier), color = "#d95f02", linewidth = 0.6) +
+  geom_sf(data = well_pts, aes(color = steady_state_use), size = 1.4) +
+  geom_sf(data = spring_pts_used, aes(shape = type), size = 1.6,
+          fill = "white", stroke = 0.4) +
+  scale_color_manual(values = c(
+    "use" = "#2166ac",
+    "use with care: head changed > 10 m or range > 30 m" = "#f4a582",
+    "exclude: perched (Utah well logs)" = "black"), name = "Wells") +
+  scale_shape_manual(values = c("NWIS spring (Navajo-coded)" = 24,
+                                "Zion spring (this study)" = 23),
+                     name = "Spring heads") +
+  coord_sf(xlim = bb_dom[c("xmin", "xmax")], ylim = bb_dom[c("ymin", "ymax")]) +
+  labs(x = NULL, y = NULL, title = "Recommended core model domain",
+       subtitle = paste("Dashed: domain. Red: Hurricane fault. Orange:",
+                        "Sevier fault. Green: Zion NP.\nTan: Glen Canyon Group",
+                        "outcrop. Grey: older rocks (Navajo absent).")) +
+  theme_paper(9) +
+  theme(legend.position = "bottom", legend.box = "vertical")
+ggsave(file.path(MODEL_DIR, "recommended_domain_map.png"), domain_map,
+       width = 8, height = 8.5, dpi = 200, bg = "white")
+domain_map
 ```
 
 ```{r session}

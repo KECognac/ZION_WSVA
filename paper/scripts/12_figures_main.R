@@ -110,7 +110,7 @@ ggsave(file.path(FIG, "fig3_conductivity_vs_young_fraction.png"), f3,
 
 # ---- ESM Fig. S4: dual-isotope plot ----------------------------------------------
 
-iso <- read_csv(raw_path("isotope.csv"), show_col_types = FALSE) %>%
+iso <- read_csv(master_path("samples_isotopes.csv"), show_col_types = FALSE) %>%
   # site name = text before the first comma of the Location field
   mutate(loc = str_trim(str_remove(replace_na(Location, ""), ",.*")))
 s2 <- read_csv(file.path(TAB, "tableS2_isotopes.csv"), show_col_types = FALSE)

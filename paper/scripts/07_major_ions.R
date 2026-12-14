@@ -28,7 +28,7 @@ ions <- tribble(
 # "Ca_mmol")
 ion_of <- function(col) ions %>% filter(ion == str_remove(col, "_(mgL|mmol)$"))
 
-c0 <- read_csv(raw_path("Carbon_14/kimball_christensen_table2_chemistry.csv"),
+c0 <- read_csv(master_path("chemistry_kc1996.csv"),
                show_col_types = FALSE) %>%
   mutate(HCO3_mgL = Alk_mgL_CaCO3 * 1.2193) %>%
   # mg/L -> mmol/L, e.g. Ca_mgL -> Ca_mmol

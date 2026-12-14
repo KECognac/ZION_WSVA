@@ -186,13 +186,14 @@ message(sprintf(
 # ---- Regression checks against the values in the paper ---------------------
 
 # hard-coded reference values: site-mean young fractions (%) from Table 2
+# (revised Dec 2026, when the 1988-89 tritium was converted from pCi/L to TU)
 ref <- tribble(
   ~Location,               ~ref_pct,
   "Echo Canyon Spring",    100,
-  "Weeping Rock",          73,
-  "The Grotto",            48,
-  "Refrigerator Spring",   33,
-  "Larry's Grotto",        10,
+  "Weeping Rock",          15,
+  "The Grotto",            7,
+  "Refrigerator Spring",   4,
+  "Larry's Grotto",        0,
   "Birch Spring",          0,
   "East Entrance Well",    0.8,
   "Lower Grotto Sandtrap", 0.4,
@@ -203,11 +204,11 @@ ref <- tribble(
   mutate(new = round(yf_mean_pct, if_else(ref_pct < 1, 1, 0)))
 check_close(ref$new, ref$ref_pct, 0, "site-mean young fractions (Table 2)")
 
-# class counts: 4 Modern, 18 Mixed, 2 Premodern
+# class counts: 4 Modern, 13 Mixed, 7 Premodern
 stopifnot(identical(
   class_counts %>% arrange(factor(cls, c("Modern", "Mixed", "Premodern"))) %>%
     pull(n),
-  c(4L, 18L, 2L)
+  c(4L, 13L, 7L)
 ))
 
 s88 <- summ %>% filter(period == "1988-89")
@@ -219,7 +220,7 @@ check_close(c(s25$modern_min, s25$premodern_min),
             c(1.2626, 0.1270), 0.0001, "2025 thresholds")
 check_close(c(s88$bombpeak_min, s88$bombpeak_max, s25$bombpeak_min),
             c(622, 639, 79.8), 0.5, "bomb-peak endmember")
-check_close(100 * wr_min_bp, 0.9, 0.05, "Weeping Rock bomb-peak minimum")
+check_close(100 * wr_min_bp, 0.2, 0.05, "Weeping Rock bomb-peak minimum")
 
 
 # ---- Outputs for later scripts ----------------------------------------------

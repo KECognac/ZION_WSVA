@@ -88,7 +88,8 @@ write_csv(am, file.path(TAB, "tableS9_sensitivity_index_age_models.csv"))
 # ---- Checks: the index is a direct product of the primary fractions ---------
 
 wr <- tab4 %>% filter(Location == "Weeping Rock")
-check_close(c(wr$dQ_10_mean, wr$dQ_20_mean), c(7.35, 14.69), 0.01,
+# revised Dec 2026, when the 1988-89 tritium was converted from pCi/L to TU
+check_close(c(wr$dQ_10_mean, wr$dQ_20_mean), c(1.51, 3.02), 0.01,
             "Weeping Rock initial discharge decline for 10% and 20% recharge decline (%)")
 check_close(tab4 %>% filter(Location == "Echo Canyon Spring") %>% pull(dQ_20_mean),
             20, 1e-9,

@@ -3,10 +3,12 @@
 #
 # Contents
 #   General        decay(), dec_year(), gc_km(), water_year()
-#   Paths, checks  raw_path(), ext_path(), check_close()
+#   Paths, checks  master_path(), raw_path(), ext_path(), check_close()
 #   Sites          SITE_RENAME, EMERGENCE_POINTS, apply_emergence_elevation(),
 #                  read_tritium_raw(), site_locations()
 #   Outlets        read_emergence_points(), contact_points(), contact_plane_fit()
+#   Well logs      read_utah_well_log()
+#   Water quality  read_wqp_sample()
 #   Baseflow       recession_alpha(), bfimax_backward(), baseflow_eckhardt()
 
 
@@ -42,6 +44,14 @@ water_year <- function(d) {
 
 
 # ---- Paths and checks -------------------------------------------------------
+
+# Path to a curated input table in paper/data/ (committed to the repository).
+# Stops with a clear message if the table is missing.
+master_path <- function(...) {
+  p <- file.path(MASTER, ...)
+  if (!file.exists(p)) stop("Missing input table: ", p)
+  p
+}
 
 # Path to a raw input copied by 01_copy_raw_data.R. Stops with a clear message
 # if the copy is missing.
@@ -87,23 +97,15 @@ check_close <- function(new, ref, tol, label) {
 # Birch Spring sample was collected at the upper sediment trap.
 SITE_RENAME <- c("Birch Sediment Trap" = "Birch Spring")
 
-# hard-coded: spring emergence points that replace the recorded site
-# coordinates, picked from high-resolution Google Earth imagery (K. Cognac,
-# November 2026; raw/Spring Emergence Points from google earth.kml), with the
-# Google Earth elevation of the point. On cliff faces the 8-m DEM can differ
-# from these elevations by more than 100 m within 15 m, so the Google Earth
-# elevation is used for these sites (apply_emergence_elevation()).
-#   Birch Spring: sampled at the upper sediment trap (37.241474, -112.974323),
-#     which the 2025 field notes place about 1,000 ft from and 400 ft below
-#     the discharge point.
-#   Refrigerator Spring: the coordinates recorded for the 1988-89 samples
-#     (37.282778, -112.953611; rounded to arc-seconds) plot 411 m from the
-#     emergence point visible in the imagery.
-EMERGENCE_POINTS <- tibble::tribble(
-  ~Location,             ~latitude,  ~longitude,   ~elev_ge_m,
-  "Birch Spring",        37.243310,  -112.974886,  1469,
-  "Refrigerator Spring", 37.285953,  -112.951227,  1383
-)
+# Spring emergence points that replace the recorded site coordinates, with the
+# Google Earth elevation of the point (paper/data/sites.csv, coord_source
+# "Google Earth imagery (emergence point)"). On cliff faces the 8-m DEM can
+# differ from these elevations by more than 100 m within 15 m, so the Google
+# Earth elevation is used for these sites (apply_emergence_elevation()).
+EMERGENCE_POINTS <- readr::read_csv(master_path("sites.csv"),
+                                    show_col_types = FALSE) %>%
+  dplyr::filter(!is.na(emergence_point_id)) %>%
+  dplyr::select(Location = site, latitude, longitude, elev_ge_m)
 
 # Replace the elevation column `col` of a site table with the Google Earth
 # elevation, for the sites listed in EMERGENCE_POINTS. Other sites keep their
@@ -118,68 +120,37 @@ apply_emergence_elevation <- function(d, col = "elev_m") {
     dplyr::select(-.elev_ge)
 }
 
-# Tritium and conductivity samples (one row per sample), with sites renamed
-# as in the paper.
+# Tritium and conductivity samples (one row per sample) from
+# paper/data/samples_tritium.csv, with the column names the scripts use:
+# Location (site name in the paper), Date (as m/d/yy text, as recorded),
+# Tritium (TU) and Cond (uS/cm).
 read_tritium_raw <- function() {
-  readr::read_csv(raw_path("Tritium/Park_Samples/Zion_Tritium.csv"),
+  readr::read_csv(master_path("samples_tritium.csv"),
                   show_col_types = FALSE) %>%
-    dplyr::mutate(Location = dplyr::recode(Location, !!!SITE_RENAME))
+    dplyr::transmute(
+      Location = site,
+      Date = sprintf("%d/%d/%02d", lubridate::month(date),
+                     lubridate::day(date), lubridate::year(date) %% 100),
+      Tritium = tritium_TU,
+      Cond = cond_uScm
+    )
 }
 
 # Site locations: one row per site with latitude, longitude and the source of
-# the coordinates. Sources, in order of priority:
-#   1. emergence point picked from imagery (EMERGENCE_POINTS)
-#   2. 2025 field GPS fix, for the sites sampled in 2025
-#   3. coordinates in Zion_Tritium.csv. For the 1988-89 springs these are
-#      approximate, as recorded by Kimball and Christensen (1996).
-# Lower Grotto Sandtrap stays at its sand trap, which is downslope of the
-# emergence point (a rockfall cave).
+# the coordinates, from paper/data/sites.csv (built by
+# scripts/maintainer/make_site_tables.R, which documents the choice: an
+# emergence point picked from imagery, else the 2025 field GPS fix, else the
+# coordinates recorded with the samples).
 site_locations <- function() {
-  # 3. coordinates recorded with the samples
-  recorded <- read_tritium_raw() %>%
-    dplyr::distinct(Location, latitude, longitude)
-
-  # 2. 2025 field GPS fixes
-  # hard-coded: tritium site name -> location name in the 2025 field summary
-  gps_names <- tibble::tribble(
-    ~Location,               ~location,
-    "East Entrance Well",    "East Entrance Well",
-    "Taylor Creek Well",     "Taylor Creek Well",
-    "Lower Grotto Sandtrap", "Lower Grotto Spring",
-    "Birch Spring",          "Birch Spring"
-  )
-  gps <- readr::read_csv(
-    raw_path("site_visit/2025_July_Zion_CEBR_PIPE_Sampling_Summary.csv"),
-    show_col_types = FALSE
-  ) %>%
-    dplyr::mutate(location = stringr::str_trim(location)) %>%
-    dplyr::inner_join(gps_names, by = "location") %>%
-    dplyr::select(Location, lat_gps = latitude, lon_gps = longitude)
-
-  # 1. emergence points
-  emergence <- EMERGENCE_POINTS %>%
-    dplyr::select(Location, lat_em = latitude, lon_em = longitude)
-
-  recorded %>%
-    dplyr::left_join(gps, by = "Location") %>%
-    dplyr::left_join(emergence, by = "Location") %>%
-    dplyr::mutate(
-      coord_source = dplyr::case_when(
-        !is.na(lat_em)  ~ "emergence point (imagery)",
-        !is.na(lat_gps) ~ "2025 field GPS",
-        TRUE            ~ "Zion_Tritium.csv"
-      ),
-      latitude  = dplyr::coalesce(lat_em, lat_gps, latitude),
-      longitude = dplyr::coalesce(lon_em, lon_gps, longitude)
-    ) %>%
-    dplyr::select(Location, latitude, longitude, coord_source)
+  readr::read_csv(master_path("sites.csv"), show_col_types = FALSE) %>%
+    dplyr::select(Location = site, latitude, longitude, coord_source)
 }
 
 
 # ---- Spring outlets relative to the Navajo-Kayenta contact (11, 16, 19) ----
 
 # Spring emergence points picked on Google Earth imagery (K. Cognac, November
-# 2026), read from the KML copied by 01_copy_raw_data.R. Returns an sf point
+# 2026), from paper/data/emergence_points.csv. Returns an sf point
 # layer in `crs` with id, label (placemark name), longitude, latitude,
 # elev_ge_m (Google Earth elevation stored in the KML), generic (TRUE when the
 # name is only "... emergence") and n_placemarks.
@@ -187,14 +158,13 @@ site_locations <- function() {
 # merged into one point, with the specific name where one of the pair has it
 # and the mean of the Google Earth elevations.
 read_emergence_points <- function(crs) {
-  kml <- sf::st_read(raw_path("Spring Emergence Points from google earth.kml"),
-                     quiet = TRUE)
-  xyz <- sf::st_coordinates(kml)
-  em <- kml %>%
-    sf::st_zm() %>%
-    dplyr::transmute(id = dplyr::row_number(), label = Name,
-                     longitude = xyz[, 1], latitude = xyz[, 2],
-                     elev_ge_m = xyz[, 3]) %>%
+  pts <- readr::read_csv(master_path("emergence_points.csv"),
+                         show_col_types = FALSE)
+  em <- pts %>%
+    dplyr::transmute(id = dplyr::row_number(), label = name, longitude,
+                     latitude, elev_ge_m) %>%
+    sf::st_as_sf(coords = c("longitude", "latitude"), crs = 4326,
+                 remove = FALSE) %>%
     sf::st_transform(crs)
   # grp_id = first placemark within 5 m of each placemark
   dup <- sf::st_distance(em) %>% units::drop_units()
@@ -209,7 +179,7 @@ read_emergence_points <- function(crs) {
     dplyr::slice(1) %>%
     dplyr::ungroup() %>%
     dplyr::select(-grp_id)
-  message(nrow(kml) - nrow(out), " duplicate placemark(s) merged")
+  message(nrow(pts) - nrow(out), " duplicate placemark(s) merged")
   out
 }
 
@@ -247,6 +217,69 @@ contact_plane_fit <- function(pts, cpts, radius = 1500) {
     tibble::tibble(contact_elev_m = unname(coef(m)[1]),
                    contact_sd_m = sigma(m), contact_n = nrow(near))
   })
+}
+
+
+# ---- Utah Division of Water Rights well logs (11) ---------------------------
+
+# Read one well-log page of the Utah Division of Water Rights (saved by 02).
+# The page lays its tables out irregularly, so rows are told apart by their
+# number of cells: well features have 8 (#, WIN, drilling method, total bore
+# depth, finished depth, casing diameter, intake depth, geologic log), water
+# levels 7 (#, WIN, date, time, depth, status, method) and comments 3
+# (#, datestamp, text). Depths are in feet below land surface.
+# Returns a list: features (one row), levels and comments (tibbles).
+read_utah_well_log <- function(path) {
+  rows <- xml2::read_html(path, encoding = "latin1") %>%
+    rvest::html_elements("tr") %>%
+    purrr::map(~ rvest::html_elements(.x, "td") %>%
+                 rvest::html_text2() %>%
+                 stringr::str_squish())
+  # data rows start with a row number
+  data_rows <- purrr::keep(rows, ~ length(.x) > 0 && grepl("^[0-9]+$", .x[1]))
+  num <- function(x) suppressWarnings(as.numeric(x))
+  features <- purrr::keep(data_rows, ~ length(.x) == 8) %>%
+    purrr::map(~ tibble::tibble(method = .x[3], bore_ft = num(.x[4]),
+                                finished_ft = num(.x[5]),
+                                casing_in = num(.x[6]),
+                                intake_ft = num(.x[7]), geol_log = .x[8])) %>%
+    dplyr::bind_rows()
+  levels <- purrr::keep(data_rows, ~ length(.x) == 7) %>%
+    purrr::map(~ tibble::tibble(date = as.Date(.x[3], "%m/%d/%Y"),
+                                depth_ft = num(.x[5]), status = .x[6],
+                                method = .x[7])) %>%
+    dplyr::bind_rows()
+  comments <- purrr::keep(data_rows, ~ length(.x) == 3) %>%
+    purrr::map_chr(~ .x[3])
+  list(features = features, levels = levels, comments = comments)
+}
+
+
+# ---- Water-quality samples from the Water Quality Portal (22, 23) ----------
+
+# One sample from wqp_zion_chemistry.csv (cached by 02) as a one-row tibble:
+# pH, temp_c, cond_uScm, Ca_mgL, Mg_mgL, Na_mgL, K_mgL, Cl_mgL, SO4_mgL,
+# Alk_mgL_CaCO3 and SiO2_mgL. Where a sample reports a characteristic twice
+# (for example field and laboratory pH), the mean is used.
+read_wqp_sample <- function(site_id, date) {
+  # hard-coded: Water Quality Portal characteristic -> column
+  cols <- c("pH" = "pH", "Temperature, water" = "temp_c",
+            "Specific conductance" = "cond_uScm", "Calcium" = "Ca_mgL",
+            "Magnesium" = "Mg_mgL", "Sodium" = "Na_mgL",
+            "Potassium" = "K_mgL", "Chloride" = "Cl_mgL",
+            "Sulfate" = "SO4_mgL", "Sulfur Sulfate" = "SO4_mgL",
+            "Alkalinity" = "Alk_mgL_CaCO3",
+            "Alkalinity, total" = "Alk_mgL_CaCO3", "Silica" = "SiO2_mgL")
+  d <- readr::read_csv(ext_path("wqp_zion_chemistry.csv"),
+                       show_col_types = FALSE) %>%
+    dplyr::filter(site_id == !!site_id, date == as.Date(!!date),
+                  characteristic %in% names(cols))
+  stopifnot(nrow(d) > 0)
+  d %>%
+    dplyr::mutate(col = cols[characteristic]) %>%
+    dplyr::group_by(col) %>%
+    dplyr::summarise(value = mean(value), .groups = "drop") %>%
+    tidyr::pivot_wider(names_from = col, values_from = value)
 }
 
 

@@ -1,16 +1,24 @@
 # 21_navajo_spring_records.R -- how many springs coded to the Navajo aquifer
-# have discharge records (paper section 4.4; ESM S8, Fig. S9).
+# have discharge records, and how many wells have water levels for comparison
+# (paper section 4.4; ESM S8, Fig. S9).
 #
 # Springs: NWIS sites of type SP in Utah, Arizona, Colorado and New Mexico
 # whose aquifer code is the Navajo Sandstone (NAVAJO_AQUIFER_CODES in
 # 00_setup.R). Discharge: every value from NWIS field measurements, water-
 # quality samples and daily means (cached by 02), converted to L/s. A sample
-# and a field measurement on the same day are counted once.
+# and a field measurement on the same day are counted once. Wells: NWIS sites
+# of type GW with the same aquifer codes and every water-level date (field
+# measurements of depth to water or head, and daily means), as in the
+# exploratory Rmd; wells more than WELL_MAX_KM from the Glen Canyon Group
+# outcrop are treated as miscoded and dropped.
 #
 # Outputs
 #   derived: navajo_spring_records.csv (one row per spring)
+#            navajo_well_records.csv (one row per well)
 #   figures: figS9_navajo_spring_records.png (with the Glen Canyon Group
-#            outcrop from the State Geologic Map Compilation, Horton et al. 2017)
+#            outcrop from the State Geologic Map Compilation, Horton et al. 2017,
+#            and the published Navajo aquifer extent in the Upper Colorado River
+#            Basin, Freethey and Cordy 1991; Sweetkind and Masbruch 2020)
 # Runs after 02.
 
 source("paper/scripts/00_setup.R")
@@ -25,6 +33,9 @@ GPM_TO_LPS <- 0.0630902
 TO_LPS <- c("ft^3/s" = CFS_TO_LPS, "ft3/sec" = CFS_TO_LPS,
             "gal/min" = GPM_TO_LPS)
 MIN_RECORD <- 4   # a spring with at least this many values has a "record"
+                  # (also used for wells: dates with a water level)
+WELL_MAX_KM <- 100   # wells farther than this from the outcrop are miscoded
+                     # (as in paper/explore/navajo_spring_discharge.Rmd)
 
 
 # ---- Springs and their discharge values -------------------------------------
@@ -127,6 +138,53 @@ outcrop <- GLEN_CANYON %>%
   st_union()
 stopifnot(length(outcrop) == 1)
 
+
+# ---- Wells coded to the Navajo aquifer and their water levels ---------------
+
+# number of distinct dates with a water level at each well
+well_levels <- read_csv(ext_path("nwis_navajo_well_levels.csv"),
+                        show_col_types = FALSE) %>%
+  distinct(monitoring_location_id, date) %>%
+  count(monitoring_location_id, name = "n_dates")
+
+wells <- st_read(ext_path("nwis_navajo_wells_4states.gpkg"), quiet = TRUE)
+st_geometry(wells) <- "geometry"   # the GeoPackage stores it as "geom"
+wells <- wells %>%
+  st_transform(ALBERS) %>%
+  mutate(dist_outcrop_km = as.numeric(st_distance(., outcrop)) / 1000) %>%
+  left_join(well_levels, by = "monitoring_location_id") %>%
+  mutate(n_dates = replace_na(n_dates, 0L))
+
+# wells dropped as miscoded
+wells %>%
+  st_drop_geometry() %>%
+  filter(dist_outcrop_km > WELL_MAX_KM) %>%
+  select(monitoring_location_name, state_name, dist_outcrop_km) %>%
+  as.data.frame() %>%
+  print()
+wells <- wells %>% filter(dist_outcrop_km <= WELL_MAX_KM)
+
+wells %>%
+  st_drop_geometry() %>%
+  select(monitoring_location_id, name = monitoring_location_name,
+         state = state_name, aquifer_code, dist_outcrop_km, n_dates,
+         retrieved) %>%
+  arrange(desc(n_dates)) %>%
+  write_csv(file.path(DER, "navajo_well_records.csv"))
+
+well_counts <- wells %>%
+  st_drop_geometry() %>%
+  summarise(wells = n(), with_level = sum(n_dates > 0),
+            with_record = sum(n_dates >= MIN_RECORD),
+            with_20 = sum(n_dates >= 20))
+print(as.data.frame(well_counts))
+
+# values quoted in ESM S8 and the Fig. S9 caption
+check_close(well_counts$wells, 852, 0, "Navajo-coded wells")
+check_close(well_counts$with_level, 593, 0, "wells with a water level")
+check_close(well_counts$with_record, 130, 0,
+            sprintf("wells with >= %d water-level dates", MIN_RECORD))
+
 # springs with a record are numbered south to north for panel b
 spring_pts <- springs %>%
   st_transform(ALBERS) %>%
@@ -143,13 +201,32 @@ numbered <- spring_pts %>%
   arrange(y) %>%
   mutate(num = row_number())
 
-bb <- st_bbox(st_buffer(st_union(st_geometry(spring_pts)), 60000))
+# wells with water levels: four or more dates (filled) or one to three (open)
+well_pts <- wells %>%
+  filter(n_dates > 0) %>%
+  mutate(levels = if_else(n_dates >= MIN_RECORD,
+                          sprintf("%d or more dates", MIN_RECORD),
+                          sprintf("1-%d dates", MIN_RECORD - 1))) %>%
+  arrange(n_dates)
+
+bb <- st_bbox(st_buffer(st_union(c(st_geometry(spring_pts),
+                                   st_geometry(well_pts))), 60000))
+
+# published Navajo aquifer extent (Upper Colorado River Basin only), drawn as
+# its boundary line clipped to the map frame (so the frame edge is not drawn)
+rasa <- st_read(ext_path("rasa_navajo_extent.gpkg"), quiet = TRUE) %>%
+  st_transform(ALBERS) %>%
+  st_make_valid() %>%
+  st_union() %>%
+  st_boundary() %>%
+  st_intersection(st_as_sfc(bb))
 
 # state names, placed inside the part of each state within the map frame
 # and away from the springs (outside 40 km of any spring)
 state_lab <- states %>%
   st_intersection(st_as_sfc(bb)) %>%
-  st_difference(st_union(st_buffer(spring_pts, 40000))) %>%
+  st_difference(st_union(st_buffer(c(st_geometry(spring_pts),
+                                     st_geometry(well_pts)), 40000))) %>%
   st_point_on_surface()
 
 pA <- ggplot() +
@@ -157,6 +234,15 @@ pA <- ggplot() +
   geom_sf(data = outcrop, fill = "#e8b48a", color = NA) +
   geom_sf(data = zion, fill = "#1b7837", color = "#1b7837", alpha = 0.3,
           linewidth = 0.4) +
+  geom_sf(data = rasa, color = "#2c7fb8", linewidth = 0.45,
+          linetype = "22") +
+  # wells first, so the springs stay on top
+  geom_sf(data = well_pts, aes(shape = levels), color = "#6a3d9a", size = 0.9,
+          stroke = 0.35) +
+  scale_shape_manual(values = c(2, 17) %>%
+                       set_names(sprintf("1-%d dates", MIN_RECORD - 1),
+                                 sprintf("%d or more dates", MIN_RECORD)),
+                     name = "Wells: water levels") +
   geom_sf(data = filter(spring_pts, values == "None"), color = "grey60",
           size = 0.5) +
   geom_sf(data = filter(spring_pts, values != "None"),
@@ -173,18 +259,23 @@ pA <- ggplot() +
            size = 2.6, color = "#1b7837", fontface = "bold") +
   scale_size_manual(values = c("1" = 1, "2-3" = 1.6, "4-9" = 2.4,
                                "10 or more" = 3.2), drop = FALSE,
-                    name = "Discharge values") +
+                    name = "Springs: discharge values") +
   scale_fill_manual(values = c("1" = "#c6dbef", "2-3" = "#6baed6",
                                "4-9" = "#2171b5", "10 or more" = "#08306b"),
-                    drop = FALSE, name = "Discharge values") +
+                    drop = FALSE, name = "Springs: discharge values") +
   geom_sf_label(data = state_lab, aes(label = toupper(NAME)),
                 color = "grey40", size = 2.4, fontface = "bold",
                 fill = alpha("white", 0.7), label.size = 0) +
   coord_sf(xlim = bb[c("xmin", "xmax")], ylim = bb[c("ymin", "ymax")]) +
-  labs(title = "a  Springs coded to the Navajo aquifer in NWIS",
-       subtitle = "Tan: Glen Canyon Group outcrop. Grey points: no discharge value") +
+  labs(title = "a  Springs and wells coded to the Navajo aquifer in NWIS",
+       subtitle = str_c("Tan: Glen Canyon Group outcrop. Dashed blue: published ",
+                        "aquifer extent\n(Upper Colorado River Basin only). ",
+                        "Grey points: springs with no discharge value")) +
   theme_paper(8) +
-  theme(axis.title = element_blank())
+  # legends below the map, so the map takes the full panel width
+  theme(axis.title = element_blank(), legend.position = "bottom",
+        legend.box = "vertical", legend.margin = margin(0, 0, 0, 0),
+        legend.spacing.y = unit(1, "pt"))
 
 # (b) the springs with a record: every value, log scale, zeros as crosses
 rec <- q %>%

@@ -10,8 +10,10 @@
 # Sections
 #   NPS boundaries; USGS gage 09405501 and its basin; Watershed Boundary
 #   Dataset units; NHDPlus flowlines; NWIS Navajo Sandstone wells; state
-#   geologic maps (UT, AZ, CO); NWIS Navajo springs in the Four Corners states
-#   and their discharge; elevation
+#   geologic maps (UT, AZ, CO); Utah Division of Water Rights well logs east
+#   of Zion Canyon; NWIS Navajo springs and wells in the Four Corners states,
+#   their discharge and water levels; published Navajo aquifer extent
+#   (Sweetkind and Masbruch 2020); elevation
 #   models and site elevations; inset base maps; USGS tritium in precipitation;
 #   daily streamflow (09405500, 09405501, canal 09405499); GridMET climate;
 #   Cuthbert et al. (2019) rasters.
@@ -162,6 +164,50 @@ walk(c("UT", "AZ", "CO"), function(st) {
 })
 
 
+# ---- Utah Division of Water Rights well logs east of Zion Canyon (11) ------
+
+# Locations from the State of Utah well-log layer, and the well-log page of
+# each well (depths, water levels, driller's comments), for the wells in
+# UTAH_WELL_WINS (00_setup.R). One page every 3 s.
+UTAH_WELL_LAYER <- str_c("https://services.arcgis.com/ZzrwjTRez6FJiOq4/ArcGIS/",
+                         "rest/services/Utah_Well_Logs/FeatureServer/0/query")
+fetch("utah_well_logs/well_locations.csv", function(p) {
+  dir.create(dirname(p), showWarnings = FALSE)
+  q <- str_c(UTAH_WELL_LAYER, "?where=",
+             URLencode(sprintf("WIN IN (%s)", str_c(UTAH_WELL_WINS,
+                                                   collapse = ",")),
+                       reserved = TRUE),
+             "&outFields=WIN,Latitude,Longitude,Location,Owner,LINK",
+             "&returnGeometry=false&f=json")
+  jsonlite::fromJSON(q)$features$attributes %>%
+    as_tibble() %>%
+    distinct(WIN, .keep_all = TRUE) %>%
+    mutate(retrieved = as.character(Sys.Date())) %>%
+    write_csv(p)
+})
+# land-surface elevation of each well from the USGS 3D Elevation Program point
+# query service (1/3 arc-second DEM, NAVD88)
+fetch("utah_well_logs/well_elevations_3dep.csv", function(p) {
+  read_csv(file.path(EXT, "utah_well_logs/well_locations.csv"),
+           show_col_types = FALSE) %>%
+    mutate(elev_3dep_m = map2_dbl(Longitude, Latitude, function(lon, lat) {
+      Sys.sleep(1)
+      as.numeric(jsonlite::fromJSON(sprintf(str_c(
+        "https://epqs.nationalmap.gov/v1/json?x=%.6f&y=%.6f&wkid=4326",
+        "&units=Meters&includeDate=false"), lon, lat))$value)
+    })) %>%
+    select(WIN, elev_3dep_m) %>%
+    write_csv(p)
+})
+walk(UTAH_WELL_WINS, function(win) {
+  fetch(sprintf("utah_well_logs/%s.html", win), function(p) {
+    Sys.sleep(3)
+    download.file(str_c("https://waterrights.utah.gov/wellinfo/welldrilling/",
+                        "wlbrowse.asp?WIN=", win), p, quiet = TRUE)
+  })
+})
+
+
 # ---- NWIS springs coded to the Navajo aquifer and their discharge (21) -----
 
 # Spring sites (site type SP) in the Four Corners states whose NWIS aquifer
@@ -232,6 +278,145 @@ fetch("nwis_navajo_spring_discharge.csv", function(p) {
     filter(!is.na(value)) %>%
     mutate(retrieved = as.character(Sys.Date())) %>%
     write_csv(p)
+})
+
+
+# ---- NWIS wells coded to the Navajo aquifer and their water levels (21) -----
+
+# Groundwater sites (site type GW) in the Four Corners states whose NWIS
+# aquifer code is the Navajo Sandstone (NAVAJO_AQUIFER_CODES in 00_setup.R)
+fetch("nwis_navajo_wells_4states.gpkg", function(p) {
+  FOUR_CORNERS %>%
+    map(~ read_waterdata_monitoring_location(
+      state_name = .x, site_type_code = "GW",
+      aquifer_code = NAVAJO_AQUIFER_CODES)) %>%
+    discard(~ nrow(.x) == 0) %>%
+    # column types differ between states, so bind everything as character
+    map(~ .x %>% mutate(across(-geometry, as.character))) %>%
+    bind_rows() %>%
+    select(monitoring_location_id, monitoring_location_name, state_name,
+           aquifer_code) %>%
+    mutate(retrieved = as.character(Sys.Date())) %>%
+    st_write(p, quiet = TRUE, delete_dsn = TRUE)
+})
+
+# Every water-level value at those wells: field measurements of depth to
+# water (72019) or head (62611), and daily mean depth to water (72019). A
+# depth and a head on the same visit are both kept here; 21 counts dates.
+fetch("nwis_navajo_well_levels.csv", function(p) {
+  ids <- st_read(file.path(EXT, "nwis_navajo_wells_4states.gpkg"),
+                 quiet = TRUE)$monitoring_location_id
+  field <- read_waterdata_field_measurements(
+    monitoring_location_id = ids, parameter_code = c("72019", "62611")) %>%
+    st_drop_geometry() %>%
+    filter(!is.na(value)) %>%
+    transmute(monitoring_location_id, date = as.Date(time), parameter_code,
+              source = "Field measurement")
+  daily <- read_waterdata_daily(
+    monitoring_location_id = ids, parameter_code = "72019",
+    statistic_id = "00003")
+  daily <- if (nrow(daily) > 0) {
+    daily %>%
+      st_drop_geometry() %>%
+      filter(!is.na(value)) %>%
+      transmute(monitoring_location_id, date = as.Date(time),
+                parameter_code, source = "Daily mean")
+  } else {
+    NULL
+  }
+  write_csv(bind_rows(field, daily), p)
+})
+
+
+# ---- Water-quality samples at the East Entrance Well and Weeping Rock -------
+
+# Major ions from the Water Quality Portal (USGS, National Park Service and
+# Utah DNR records) at three sites (22, 23, maintainer/make_sample_tables.R):
+#   USGS-371400112523001          East Entrance Well (NWIS (C-41- 9)20bdb- 1),
+#                                 1962 and 1990
+#   11NPSWRD_WQX-ZION_USGS_WR     Weeping Rock, 1988-89 USGS samples
+#                                 (Kimball and Christensen 1996)
+#   11NPSWRD_WQX-ZION_UTDNR_43.1  Weeping Rock, 1981-82 Utah DNR samples, with
+#                                 silica and temperature
+fetch("wqp_zion_chemistry.csv", function(p) {
+  # hard-coded: the characteristics used
+  chars <- c("Calcium", "Magnesium", "Sodium", "Potassium", "Chloride",
+             "Sulfate", "Sulfur Sulfate", "Alkalinity", "Alkalinity, total",
+             "Alkalinity, carbonate", "Silica", "pH", "Temperature, water",
+             "Specific conductance")
+  readWQPdata(siteid = c("USGS-371400112523001", "11NPSWRD_WQX-ZION_USGS_WR",
+                         "11NPSWRD_WQX-ZION_UTDNR_43.1")) %>%
+    filter(CharacteristicName %in% chars) %>%
+    transmute(site_id = MonitoringLocationIdentifier,
+              organization = OrganizationFormalName,
+              date = as.Date(ActivityStartDate),
+              characteristic = CharacteristicName,
+              fraction = ResultSampleFractionText,
+              value = ResultMeasureValue,
+              unit = ResultMeasure.MeasureUnitCode,
+              retrieved = as.character(Sys.Date())) %>%
+    arrange(site_id, date, characteristic) %>%
+    write_csv(p)
+})
+
+
+# ---- Water-quality samples at all springs and wells around Zion Canyon -------
+
+# Every Water Quality Portal result at springs and wells (any organization) in
+# a box around Zion Canyon, with the site's aquifer, formation and well depth
+# where reported. Mostly USGS major-ion samples of 1954-1990 and the National
+# Park Service records above. Used to screen for chemistry beyond the four
+# 1988-89 springs (ESM Sections S2-S3). About 5,000 rows, 1.0 MB.
+fetch("wqp_zion_groundwater_chemistry.csv", function(p) {
+  # hard-coded: box around Zion Canyon (west, south, east, north; degrees)
+  bbox <- c(-113.10, 37.15, -112.80, 37.40)
+  sites <- whatWQPsites(bBox = bbox, siteType = c("Spring", "Well")) %>%
+    transmute(site_id = MonitoringLocationIdentifier,
+              site_name = MonitoringLocationName,
+              site_type = MonitoringLocationTypeName,
+              latitude = LatitudeMeasure, longitude = LongitudeMeasure,
+              horizontal_datum = HorizontalCoordinateReferenceSystemDatumName,
+              altitude = VerticalMeasure.MeasureValue,
+              altitude_unit = VerticalMeasure.MeasureUnitCode,
+              aquifer = AquiferName, formation = FormationTypeText,
+              well_depth = WellDepthMeasure.MeasureValue,
+              well_depth_unit = WellDepthMeasure.MeasureUnitCode)
+  readWQPdata(bBox = bbox, siteType = c("Spring", "Well")) %>%
+    transmute(site_id = MonitoringLocationIdentifier,
+              organization = OrganizationIdentifier,
+              date = as.Date(ActivityStartDate),
+              activity_id = ActivityIdentifier,
+              characteristic = CharacteristicName,
+              fraction = ResultSampleFractionText,
+              value = ResultMeasureValue,
+              unit = ResultMeasure.MeasureUnitCode,
+              detection = ResultDetectionConditionText) %>%
+    left_join(sites, by = "site_id") %>%
+    mutate(retrieved = as.character(Sys.Date())) %>%
+    arrange(site_id, date, characteristic) %>%
+    write_csv(p)
+})
+
+
+# ---- Published extent of the Navajo aquifer (21) ----------------------------
+
+# Navajo aquifer extent from the USGS Regional Aquifer System Analysis of the
+# Upper Colorado River Basin (Freethey and Cordy 1991), digital data release
+# Sweetkind and Masbruch (2020), doi:10.5066/P9HPE08L. Only the Navajo layer
+# (P3A_Navajo_extent) of the zipped shapefiles (0.8 MB) is kept.
+fetch("rasa_navajo_extent.gpkg", function(p) {
+  z <- tempfile(fileext = ".zip")
+  # hard-coded: ScienceBase file Shapefiles_PP1411C.zip of that data release
+  download.file(str_c("https://www.sciencebase.gov/catalog/file/get/",
+                      "5f173ed582cef313ed841a77?f=__disk__9a%2F44%2F34%2F",
+                      "9a443467a194ab21b3ad19742a60d5275f43ae09"),
+                z, mode = "wb", quiet = TRUE)
+  d <- tempfile()
+  unzip(z, exdir = d)
+  list.files(d, "P3A_Navajo_extent.shp$", recursive = TRUE,
+             full.names = TRUE)[1] %>%
+    st_read(quiet = TRUE) %>%
+    st_write(p, quiet = TRUE, delete_dsn = TRUE)
 })
 
 

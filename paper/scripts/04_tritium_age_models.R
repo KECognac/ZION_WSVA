@@ -162,11 +162,12 @@ print(as.data.frame(site %>% select(-EM_ages)), digits = 3)
 
 ref <- tribble(
   ~Location,             ~Ty2,  ~Ty30,
-  "Weeping Rock",        0.509, 0.183,
-  "The Grotto",          0.353, 0.127,
-  "Refrigerator Spring", 0.270, 0.095,
-  "Larry's Grotto",      0.118, 0.043,
-  "Echo Canyon Spring",  1.000, 0.868,
+  # 1988-89 sites revised Dec 2026 (tritium converted from pCi/L to TU)
+  "Weeping Rock",        0.157, 0.057,
+  "The Grotto",          0.110, 0.040,
+  "Refrigerator Spring", 0.084, 0.030,
+  "Larry's Grotto",      0.037, 0.013,
+  "Echo Canyon Spring",  0.762, 0.278,
   "Taylor Creek Well",   0.365, 0.549
 ) %>%
   left_join(site, by = "Location")

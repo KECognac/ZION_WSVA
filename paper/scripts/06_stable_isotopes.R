@@ -18,7 +18,7 @@
 source("paper/scripts/00_setup.R")
 suppressPackageStartupMessages(library(lubridate))
 
-iso <- read_csv(raw_path("isotope.csv"), show_col_types = FALSE) %>%
+iso <- read_csv(master_path("samples_isotopes.csv"), show_col_types = FALSE) %>%
   mutate(
     date = mdy(Collection_Date),
     # site name = text before the first comma of the Location field

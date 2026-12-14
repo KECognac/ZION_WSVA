@@ -3,6 +3,8 @@
 # repository root (ZION_WSVA/), for example:
 #   Rscript paper/scripts/03_tritium.R
 #
+# Curated input tables (site locations, ...) are in paper/data/, committed to
+# the repository and described in paper/data/README.md.
 # Data layout (all under the symlinked data directory):
 #   data/park/ZION/paper/data/raw/       copies of the original inputs
 #                                        (read-only)
@@ -24,6 +26,7 @@ suppressPackageStartupMessages({
 
 # ---- Paths ------------------------------------------------------------------
 
+MASTER <- "paper/data"   # curated input tables, committed to the repository
 DATA <- "data/park/ZION/paper/data"
 RAW  <- file.path(DATA, "raw")
 EXT  <- file.path(DATA, "external")
@@ -40,6 +43,9 @@ walk(c(RAW, EXT, DER, FIG, TAB), dir.create, recursive = TRUE,
 
 UTM <- 26912            # NAD83 / UTM zone 12N, used for all areas and distances
 H3_HALF_LIFE <- 12.32   # tritium half-life, years (Lucas and Unterweger 2000)
+# Tritium activity of 1 TU, pCi per kg of water: one tritium atom per 10^18 H
+# atoms with the half-life above. The 1988-89 tritium was reported in pCi/L.
+PCI_PER_TU <- 3.22
 C14_HALF_LIFE <- 5730   # carbon-14 half-life used by Kimball and Christensen
                         # (1996)
 SEED <- 20261006        # fixed seed for every Monte Carlo step
@@ -52,6 +58,12 @@ CFS_TO_LPS <- 28.3168   # ft3/s to L/s
 NAVAJO_AQUIFER_CODES <- c("220NVJO", "220NAVJ", "227NVJO", "227GLNC")
 # the Four Corners states, where the Navajo Sandstone crops out (02, 21)
 FOUR_CORNERS <- c("Utah", "Arizona", "Colorado", "New Mexico")
+# hard-coded: Utah Division of Water Rights wells east of Zion Canyon that
+# reach the top of the Navajo or below (well identification numbers; 02, 11).
+# 5218 is NWIS East Entrance Well (C-41- 9)20bdb- 1; 3060 is open in the
+# Navajo; 428956 and 439120, about 1 km from the two shallow NWIS wells at the
+# East Entrance, show that their water is perched (see 11)
+UTAH_WELL_WINS <- c(5218, 3060, 428956, 439120)
 
 
 # ---- Site groups used throughout --------------------------------------------

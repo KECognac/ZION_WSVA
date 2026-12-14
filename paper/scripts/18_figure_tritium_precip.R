@@ -51,7 +51,7 @@ pa <- ggplot() +
            label = c("Modern threshold", "Premodern threshold"), size = 2.3,
            family = "Arial") +
   annotate("text", x = as.Date(c("1988-11-15", "2024-06-01")),
-           y = c(0.09, 12), label = c("1988–1989\nsamples (b)",
+           y = c(0.03, 12), label = c("1988–1989\nsamples (b)",
                                       "2025\nsamples (c)"),
            size = 2.3, lineheight = 0.9, family = "Arial") +
   scale_y_log10(limits = c(0.008, 6000), breaks = 10^(-2:3),
@@ -125,13 +125,13 @@ site_panel <- function(per, sites, labels, ylim, title, show_y = TRUE) {
 
 pb <- site_panel(
   "1988-89", REPEAT_SPRINGS,
-  c("Echo Canyon\nSpring", "Weeping\nRock", "The\nGrotto",
+  c("Echo Canyon\nSpring", "Weeping\nRock", "Upper\nGrotto",
     "Refrigerator\nSpring", "Larry's\nGrotto"),
-  c(0.2, 60), "b  1988–1989 samples"
+  c(0.06, 60), "b  1988–1989 samples"
 )
 pc <- site_panel(
   "2025", c(ZC_2025, KOLOB),
-  c("Birch\nSpring", "East Entrance\nWell", "Lower Grotto\nSandtrap",
+  c("Birch\nSpring", "East Entrance\nWell", "Lower\nGrotto",
     "Taylor Creek\nWell (Kolob)"),
   c(0.008, 3), "c  2025 samples"
 )
