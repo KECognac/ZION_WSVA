@@ -53,14 +53,17 @@ Rscript paper/scripts/run_all.R
 
 followed by `paper/explore/navajo_spring_discharge.Rmd` and the scripts in `paper/scripts/merged/`. Each script
 prints `[OK]`/`[DIFF]` checks against the values reported in the paper. Web services update (for example new NWIS
-water levels), so a rerun with fresh downloads can differ slightly from the paper.
+water levels), so a rerun with fresh downloads can differ slightly from the paper. If a download fails because a
+service is down (the NPS DataStore was unavailable on 15 December 2026), run `run_all.R` again later; finished
+downloads are kept.
 
 ## Data
 
 Every sample value used in the paper is listed in Table 1 of the paper and in the ESM. The tables in `paper/data/`
 hold the tritium, conductivity, carbon-14, major-ion and stable-isotope samples, the site coordinates and the
 spring emergence points, each with its source; the 1988–1989 samples are from Kimball and Christensen (1996).
-Laboratory reports and field sheets are not included, and neither are unpublished data from other sources.
+Laboratory reports and field sheets are not included. Unpublished stable-isotope samples from other investigators are
+included only for the sites the paper uses.
 
 ## Citation
 

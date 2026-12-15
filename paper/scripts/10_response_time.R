@@ -283,10 +283,10 @@ md <- function(c, sc, d = "mixed/used") {
 }
 
 check_close(zones %>% arrange(sector) %>% pull(L_min_km),   # East, North
-            c(8.48, 13.86), 0.01, "nearest high ground east and north (km)")
+            c(8.56, 14.15), 0.01, "nearest high ground east and north (km)")
 check_close(c(mk$dist_cebr_nearest_km, mk$dist_brian_head_km,
               mk$brian_head_elev_m),
-            c(37.65, 46.39, 3446.8), 0.05,
+            c(38.00, 46.75, 3446.8), 0.05,
             "Markagunt distances and Brian Head elevation")
 
 # primary-case medians quoted in the text (scenario number, detail)
@@ -303,9 +303,10 @@ ref <- tribble(
   5,   "all unconfined"
 ) %>%
   pmap_dbl(function(sc, d) md("primary", sc, d))
-# hard-coded: reported medians (14 November 2026, after Refrigerator Spring
-# moved to its emergence point; the local rim path lengthened to 0.16-0.73 km)
-old <- c(0.1724, 34.07, 97.29, 445.8, 7.74, 1140, 740.5, 11.6, 1730)
+# hard-coded: medians reported in ESM Table S25 (15 December 2026, with
+# Refrigerator Spring at its location of 12 December 2026 in Refrigerator
+# Canyon; the local rim path is 0.16-0.52 km)
+old <- c(0.1039, 34.55, 107.3, 505.1, 7.90, 1168, 752.1, 11.8, 1756)
 message("relative change vs reported medians: ",
         str_c(sprintf("%+.1f%%", 100 * (ref / old - 1)), collapse = " "))
 check_close(ref / old, rep(1, length(old)), 0.03,

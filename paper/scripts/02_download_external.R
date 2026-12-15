@@ -75,13 +75,15 @@ fetch("gage_09405501_basin.gpkg", function(p) {
 # ---- Watershed Boundary Dataset units containing the sampling sites ---------
 
 fetch("huc_units.gpkg", function(p) {
-  tr <- read_tritium_raw() %>%
-    distinct(Location, latitude, longitude)
+  # the coordinates recorded with the samples (sites.csv), from which the
+  # cached file was built
+  tr <- recorded_site_locations()
   pts <- st_as_sf(tr, coords = c("longitude", "latitude"), crs = 4326)
 
   # HUC-8, HUC-10 and HUC-12 units; the ID column name differs by level
   h <- map_dfr(c("huc08", "huc10", "huc12"), function(level) {
-    u <- get_huc(AOI = pts, type = level)
+    # one site per query (newer nhdplusTools accepts a single feature)
+    u <- map_dfr(seq_len(nrow(pts)), function(i) get_huc(AOI = pts[i, ], type = level))
     id_col <- intersect(c("huc8", "huc10", "huc12"), names(u))[1]
     u %>%
       transmute(huc = .data[[id_col]], name, areasqkm, level = level) %>%
@@ -427,8 +429,7 @@ fetch("rasa_navajo_extent.gpkg", function(p) {
 fetch("dem_z9.tif", function(p) {
   gdb <- raw_path("geology/zion_geology_gdb_pro/zion_geology.gdb")
   geo <- st_read(gdb, "zionglg", quiet = TRUE) %>% st_transform(UTM)
-  sites <- read_tritium_raw() %>%
-    distinct(Location, latitude, longitude) %>%
+  sites <- recorded_site_locations() %>%
     filter(Location %in% REPEAT_SPRINGS) %>%
     st_as_sf(coords = c("longitude", "latitude"), crs = 4326) %>%
     st_transform(UTM)

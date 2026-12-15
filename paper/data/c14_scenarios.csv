@@ -1,0 +1,6 @@
+scenario,logPCO2atm,c13_dissolving_minerals,c13_gas,source
+Plateau 1,-3.5,0,-7,Kimball and Christensen (1996)
+Plateau 2,-3,0,-20,Kimball and Christensen (1996)
+Plateau 3,-2.5,0,-20,Kimball and Christensen (1996)
+Plateau 4,-2,0,-20,Kimball and Christensen (1996)
+Outcrop,-3.5,-7,-7,Kimball and Christensen (1996)

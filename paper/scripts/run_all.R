@@ -30,11 +30,15 @@ scripts <- c(
   "21_navajo_spring_records.R"
 )
 
-skip_setup <- file.exists("data/park/ZION/paper/data/raw_manifest.csv")
+# Script 01 copies the original inputs from the authors' shared folder. It is
+# skipped once they are copied, and when the shared folder is not available
+# (a copy from GitHub): then the raw inputs are placed by hand (see README.md).
+skip_setup <- file.exists("data/park/ZION/paper/data/raw_manifest.csv") ||
+  !dir.exists("data/park/ZION/Tritium")
 
 for (s in scripts) {
   if (skip_setup && s == "01_copy_raw_data.R") {
-    message("== skip ", s, " (raw data already copied)")
+    message("== skip ", s, " (raw data already copied, or no shared folder)")
     next
   }
   message("== ", s)

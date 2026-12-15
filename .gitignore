@@ -49,9 +49,11 @@ po/*~
 rsconnect/
 .positai
 
-# local data
+# local data (data is a symlink to the authors' shared folder; paper/data/ holds the curated
+# input tables, which are tracked)
 data/
-/data/
+/data
+!/paper/data/
 /Reports/paper_workspace/
 
 # paper stuff

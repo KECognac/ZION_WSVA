@@ -1,0 +1,10 @@
+site,site_type,area,sampled,latitude,longitude,datum,coord_source,emergence_point_id,elev_ge_m,elev_source,lat_recorded,lon_recorded,shift_from_recorded_m,note
+Echo Canyon Spring,spring,Zion Canyon,"1988, 1989",37.270969,-112.9324496,WGS84,Recorded with the samples,,,,37.270969,-112.9324496,0,
+The Grotto,spring,Zion Canyon,"1988, 1989, 2025",37.25634,-112.946,WGS84,Recorded with the samples,,,,37.25634,-112.946,0,
+Larry's Grotto,spring,Zion Canyon,"1988, 1989",37.2795516,-112.9427832,WGS84,Recorded with the samples,,,,37.2795516,-112.9427832,0,
+Weeping Rock,spring,Zion Canyon,"1988, 1989",37.27113885,-112.9364146,WGS84,Recorded with the samples,,,,37.27113885,-112.9364146,0,
+Refrigerator Spring,spring,Zion Canyon,"1988, 1989",37.269313,-112.949897,WGS84,Kimball and Christensen (1996) location map,,1401,3DEP 1-m lidar,37.282778,-112.953611,1533,Recorded 1988-89 coordinates are rounded to arc-seconds and lie about 1.5 km north of Refrigerator Canyon; the point used is from the location map of Kimball and Christensen (1996).
+East Entrance Well,well,Zion Canyon (East Entrance),2025,37.233751,-112.875534,WGS84,2025 field GPS,,,,37.23375,-112.8755,3,
+Taylor Creek Well,well,Kolob Canyons,2025,37.461342,-113.225503,WGS84,2025 field GPS,,,,37.4613534,-113.225514,2,Outside Zion Canyon; never assigned a flow path.
+Lower Grotto Sandtrap,spring,Zion Canyon,2025,37.25806,-112.946812,WGS84,2025 field GPS,,,,37.25806,-112.9468,1,"Located at the sand trap, downslope of the emergence point (a rockfall cave)."
+Birch Spring,spring,Zion Canyon,2025,37.24331,-112.974886,WGS84,Google Earth imagery (emergence point),EP17,1469,Google Earth (emergence point),37.24147,-112.9743,211,"Sampled at the upper sediment trap (the recorded coordinates), which the 2025 field notes place about 1,000 ft from and 400 ft below the discharge point."

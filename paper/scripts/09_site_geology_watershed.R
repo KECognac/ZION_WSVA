@@ -471,4 +471,5 @@ check_close(c(ws$fault_km_basin, ws$joint_km_basin), c(44.3, 239.0), 0.05,
 check_close(for_sites(site_tab, c("Weeping Rock", "Refrigerator Spring",
                                   "Birch Spring"),
                       dist_navajo_kayenta_contact_m),
-            c(3, 91, 55), 0.5, "distance to Navajo-Kayenta contact")
+            # Refrigerator Spring moved to Refrigerator Canyon on 2026-12-12 (ESM Table S3)
+            c(3, 149, 55), 0.5, "distance to Navajo-Kayenta contact")

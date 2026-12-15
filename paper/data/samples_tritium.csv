@@ -1,0 +1,32 @@
+site,name_recorded,date,tritium_TU,tritium_pCiL,cond_uScm,campaign,source,note
+Echo Canyon Spring,Echo Canyon Spring,1988-08-26,14.286,46,171,1988-89,Zion_Tritium.csv (project compilation),
+Echo Canyon Spring,Echo Canyon Spring,1988-10-12,10.559,34,222,1988-89,Zion_Tritium.csv (project compilation),
+Echo Canyon Spring,Echo Canyon Spring,1988-11-03,10.248,33,281,1988-89,Zion_Tritium.csv (project compilation),
+Echo Canyon Spring,Echo Canyon Spring,1989-05-04,,,159,1988-89,Zion_Tritium.csv (project compilation),Conductivity-only field visit.
+The Grotto,The Grotto,1988-08-17,1.801,5.8,166,1988-89,Zion_Tritium.csv (project compilation),
+The Grotto,The Grotto,1988-11-04,1.491,4.8,170,1988-89,Zion_Tritium.csv (project compilation),
+The Grotto,The Grotto,1988-11-03,1.398,4.5,170,1988-89,Zion_Tritium.csv (project compilation),
+The Grotto,The Grotto,1989-02-17,1.894,6.1,165,1988-89,Zion_Tritium.csv (project compilation),
+The Grotto,The Grotto,1989-05-04,,,170.5,1988-89,Zion_Tritium.csv (project compilation),Conductivity-only field visit.
+The Grotto,The Grotto,2025-07-22,,,177.7,2025,Zion_Tritium.csv (project compilation),Date as recorded in Zion_Tritium.csv; the 2025 field summary gives collection dates of 22-24 July 2025.
+Larry's Grotto,Larry's Grotto,1988-08-16,0.59,1.9,1620,1988-89,Zion_Tritium.csv (project compilation),
+Larry's Grotto,Larry's Grotto,1988-08-16,0.683,2.2,1664,1988-89,Zion_Tritium.csv (project compilation),
+Larry's Grotto,Larry's Grotto,1988-11-04,0.093,0.3,1511,1988-89,Zion_Tritium.csv (project compilation),
+Larry's Grotto,Larry's Grotto,1989-02-16,0.59,1.9,1508,1988-89,Zion_Tritium.csv (project compilation),
+Larry's Grotto,Larry's Grotto,1989-02-16,0.807,2.6,1519,1988-89,Zion_Tritium.csv (project compilation),
+Larry's Grotto,Larry's Grotto,1989-05-03,,,1671,1988-89,Zion_Tritium.csv (project compilation),Conductivity-only field visit.
+Weeping Rock,Weeping Rock,1988-08-16,2.484,8,1237,1988-89,Zion_Tritium.csv (project compilation),
+Weeping Rock,Weeping Rock,1988-11-05,2.081,6.7,1134,1988-89,Zion_Tritium.csv (project compilation),
+Weeping Rock,Weeping Rock,1988-11-05,1.988,6.4,1250,1988-89,Zion_Tritium.csv (project compilation),
+Weeping Rock,Weeping Rock,1989-02-16,2.888,9.3,1079,1988-89,Zion_Tritium.csv (project compilation),Date corrected from 01 Feb 1989 in Zion_Tritium.csv to the date of the USGS record (Water Quality Portal) and Kimball and Christensen (1996).
+Weeping Rock,Weeping Rock,1989-05-04,,,1233,1988-89,Zion_Tritium.csv (project compilation),Date corrected from 16 Feb 1989 in Zion_Tritium.csv to the date of the USGS record (Water Quality Portal) and Kimball and Christensen (1996).
+Refrigerator Spring,Refrigerator Spring,1988-08-26,1.584,5.1,132,1988-89,Zion_Tritium.csv (project compilation),
+Refrigerator Spring,Refrigerator Spring,1988-11-06,0.497,1.6,129,1988-89,Zion_Tritium.csv (project compilation),
+Refrigerator Spring,Refrigerator Spring,1989-02-15,1.398,4.5,141,1988-89,Zion_Tritium.csv (project compilation),
+Refrigerator Spring,Refrigerator Spring,1989-02-15,1.398,4.5,145,1988-89,Zion_Tritium.csv (project compilation),
+Refrigerator Spring,Refrigerator Spring,1989-05-03,,,144,1988-89,Zion_Tritium.csv (project compilation),Conductivity-only field visit.
+Refrigerator Spring,Refrigerator Spring,1989-05-03,,,145,1988-89,Zion_Tritium.csv (project compilation),Conductivity-only field visit.
+East Entrance Well,East Entrance Well,2025-08-12,0.136,,394,2025,Zion_Tritium.csv (project compilation),Date as recorded in Zion_Tritium.csv; the 2025 field summary gives collection dates of 22-24 July 2025.
+Taylor Creek Well,Taylor Creek Well,2025-08-12,2.303,,1857,2025,Zion_Tritium.csv (project compilation),Date as recorded in Zion_Tritium.csv; the 2025 field summary gives collection dates of 22-24 July 2025.
+Lower Grotto Sandtrap,Lower Grotto Sandtrap,2025-08-12,0.131,,321.8,2025,Zion_Tritium.csv (project compilation),Date as recorded in Zion_Tritium.csv; the 2025 field summary gives collection dates of 22-24 July 2025.
+Birch Spring,Birch Sediment Trap,2025-08-12,0.013,,165.4,2025,Zion_Tritium.csv (project compilation),Date as recorded in Zion_Tritium.csv; the 2025 field summary gives collection dates of 22-24 July 2025.

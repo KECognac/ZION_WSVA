@@ -137,6 +137,28 @@ isotopes <- read_csv(raw_path("isotope.csv"), show_col_types = FALSE,
 # every Cedar City sample is from that project
 stopifnot(all(isotopes$Project_ID[which(str_detect(
   isotopes$Location, regex("^Cedar City", ignore_case = TRUE)))] == "14"))
+# Unpublished NPS samples from other investigators are released only where the
+# paper uses them (ESM Table S2 and the endmembers); the rest stay in the
+# original isotope.csv. hard-coded: the Location labels used by
+# 06_stable_isotopes.R, 12_figures_main.R and merged/m03_esm_figs_S2_S3.R.
+PAPER_ISOTOPE_LABELS <- c(
+  "Echo Canyon Spring", "Weeping Rock (spring)", "Weeping Rock", "The Grotto",
+  "Refridgerator Spring", "Larry's Grotto", "Birch Spring Box",
+  "Birch Spring upper sediment trap (spring box)", "East Entrance Well",
+  "Lower Grotto Spring Box", "Upper Grotto Spring Box",
+  "Upper Grotto Spring; ZION_S0002", "Lower Grotto sediment trap (spring box)",
+  "Upper Grotto sediment trap (spring box)", "Upper Grotto hanging garden",
+  "Taylor Creek Well", "SNOW PILE NEAR WEEPING ROCK")
+n_before <- nrow(isotopes)
+isotopes <- isotopes %>%
+  mutate(.loc = str_trim(str_remove(replace_na(Location, ""), ",.*"))) %>%
+  filter(!Source %in% c("NPS Unpublished",
+                        "NPS Unpublished- Smith_La Verkin Creeks") |
+           .loc %in% PAPER_ISOTOPE_LABELS |
+           str_starts(.loc, "Birch Creek Precipitation")) %>%
+  select(-.loc)
+message("isotopes: ", n_before - nrow(isotopes),
+        " unpublished third-party rows not used in the paper left out")
 message("isotope sources:")
 isotopes %>% count(Source, reference) %>% as.data.frame() %>% print()
 

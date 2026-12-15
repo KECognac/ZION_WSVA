@@ -141,6 +141,15 @@ read_tritium_raw <- function() {
 # scripts/maintainer/make_site_tables.R, which documents the choice: an
 # emergence point picked from imagery, else the 2025 field GPS fix, else the
 # coordinates recorded with the samples).
+# Coordinates recorded with the tritium samples (sites.csv lat_recorded,
+# lon_recorded), one row per site; used by the cached downloads of script 02
+recorded_site_locations <- function() {
+  readr::read_csv(master_path("sites.csv"), show_col_types = FALSE) %>%
+    dplyr::filter(!is.na(lat_recorded), !is.na(lon_recorded)) %>%
+    dplyr::transmute(Location = site, latitude = lat_recorded,
+                     longitude = lon_recorded)
+}
+
 site_locations <- function() {
   readr::read_csv(master_path("sites.csv"), show_col_types = FALSE) %>%
     dplyr::select(Location = site, latitude, longitude, coord_source)
