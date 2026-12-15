@@ -123,17 +123,17 @@ are edited in `Reports/paper_workspace/merged/`, which also records each revisio
 | Fig. 4 flow-path cross-sections | `navajo_gw_model/scripts/fig3_model_sections.py` | `navajo_gw_model/paper/fig3_model_sections.png` |
 | Fig. 5 response to a cut in recharge | `navajo_gw_model/scripts/paper_figures.py --only fig8` | `navajo_gw_model/paper/fig8_response.png` |
 | Table 1 tracer data | `scripts/merged/m04_table1_tracer_data.py` | `outputs/tables/merged/table1_tracer_data.csv` |
-| Tables 2 (tracer fit) and 3 (response) | `navajo_gw_model/scripts/paper_figures.py --only tables` | `navajo_gw_model/paper/table3_tracer_fit.csv`, `table4_response.csv` |
+| Table 2 response to a cut in recharge | `navajo_gw_model/scripts/paper_figures.py --only tables` | `navajo_gw_model/paper/table4_response.csv` |
 | ESM Fig. S1 tritium in precipitation and samples | `scripts/18_figure_tritium_precip.R` | `outputs/figures/fig_tritium_precip_thresholds.png` |
 | ESM Fig. S2 tritium input and age models | `scripts/13_esm_figures.R` | `outputs/figures/figS3_tritium_models.png` |
 | ESM Figs. S3 (stable isotopes), S4 (seasonal) | `scripts/merged/m03_esm_figs_S2_S3.R` | `outputs/figures/merged/figS4_dual_isotope.png`, `figS1_seasonal.png` |
 | ESM Fig. S5 baseflow | `scripts/14_baseflow_climate.R` | `outputs/figures/` |
-| ESM Fig. S6 simulated heads | `navajo_gw_model/scripts/esm_head_map.py` | `navajo_gw_model/paper/figS5_simulated_heads.png` |
-| ESM Fig. S7 Navajo spring records | `scripts/21_navajo_spring_records.R` | `outputs/figures/` |
-| ESM Figs. S8 (model design), S9 (calibration); Table S24 | `navajo_gw_model/scripts/paper_figures.py --only fig4 fig5 tables` | `navajo_gw_model/paper/fig4_model_design.png`, `fig5_calibration_fit.png`, `table2_parameters.csv` |
+| ESM Figs. S6 (model design), S7 (calibration); Tables S14 (parameters), S15 (tracer fit) | `navajo_gw_model/scripts/paper_figures.py --only fig4 fig5 tables` | `navajo_gw_model/paper/fig4_model_design.png`, `fig5_calibration_fit.png`, `table2_parameters.csv`, `table3_tracer_fit.csv` |
+| ESM Fig. S8 simulated heads | `navajo_gw_model/scripts/esm_head_map.py` | `navajo_gw_model/paper/figS5_simulated_heads.png` |
+| ESM Fig. S9 Navajo spring records | `scripts/21_navajo_spring_records.R` | `outputs/figures/` |
 
-Output file names keep the numbers of earlier drafts; the table above gives the current numbers (round 58,
-2026-12-12). The conceptual section `scripts/merged/m02_fig6_conceptual_section.R` is no longer in the paper.
+Output file names keep the numbers of earlier drafts; the table above gives the current numbers (ESM round 69,
+2026-12-14, when the model section S12 was merged into S7). The conceptual section `scripts/merged/m02_fig6_conceptual_section.R` is no longer in the paper.
 
 Run order from the repository root: `run_all.R`, scripts 22–23, `explore/navajo_spring_discharge.Rmd`
 (which exports `navajo_model_inputs/` for the flow model and for Fig. 1), then the `merged/` scripts.
