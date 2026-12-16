@@ -55,6 +55,12 @@ knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
                       fig.width = 8, fig.height = 6, dpi = 150)
 ```
 
+```{r instead_of_setup}
+if (!isTRUE(getOption("knitr.in.progress"))) {
+  params <- rmarkdown::yaml_front_matter("paper/explore/navajo_spring_discharge.Rmd")$params
+}
+```
+
 ```{r packages}
 # shared paths (EXT), tidyverse packages and theme_paper()
 source("paper/scripts/00_setup.R")
