@@ -203,7 +203,7 @@ pA <- ggplot() +
          color = guide_legend(ncol = 2, order = 2),
          linetype = guide_legend(ncol = 2, order = 2),
          shape = guide_legend(ncol = 2, order = 3)) +
-  labs(title = "(a) Model domain")
+  labs(title = "a  Model domain")
 
 # Inset: location in North America (country scale, as Hydrogeology Journal asks), with Utah and the model outline.
 # Countries: Natural Earth 1:110m, bundled with rnaturalearth (public domain); Utah: basemap_states.gpkg.
@@ -291,7 +291,9 @@ emerg <- read_csv(file.path(MODEL_IN, "spring_heads.csv"),
   mutate(Location = recode(monitoring_location_id,
                            "ZION-3" = "Temple of Sinawava",
                            "ZION-7" = "Wylie Springs",
-                           "ZION-9" = "Watercress Spring"),
+                           "ZION-9" = "Watercress Spring",
+                           "ZION-10" = "Big Spring",
+                           "ZION-11" = "Emerald Pools spring"),
          kind = "Emergence point, not sampled") %>%
   select(Location, kind, longitude, latitude) %>%
   st_as_sf(coords = c("longitude", "latitude"), crs = 4326) %>%
@@ -350,7 +352,7 @@ pB <- ggplot() +
   theme_map +
   guides(fill = guide_legend(ncol = 2, order = 2),
          shape = guide_legend(ncol = 2, order = 2)) +
-  labs(title = "(b) Zion Canyon")
+  labs(title = "b  Zion Canyon")
 
 
 # ---- Combine and save -------------------------------------------------------

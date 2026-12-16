@@ -192,7 +192,7 @@ spring_pts <- springs %>%
             by = "monitoring_location_id") %>%
   mutate(
     values = cut(n_values, c(-Inf, 0, 1, 3, 9, Inf),
-                 labels = c("None", "1", "2-3", "4-9", "10 or more")),
+                 labels = c("None", "1", "2–3", "4–9", "10 or more")),
     y = st_coordinates(.)[, 2]
   ) %>%
   arrange(n_values)
@@ -206,7 +206,7 @@ well_pts <- wells %>%
   filter(n_dates > 0) %>%
   mutate(levels = if_else(n_dates >= MIN_RECORD,
                           sprintf("%d or more dates", MIN_RECORD),
-                          sprintf("1-%d dates", MIN_RECORD - 1))) %>%
+                          sprintf("1–%d dates", MIN_RECORD - 1))) %>%
   arrange(n_dates)
 
 bb <- st_bbox(st_buffer(st_union(c(st_geometry(spring_pts),
@@ -240,7 +240,7 @@ pA <- ggplot() +
   geom_sf(data = well_pts, aes(shape = levels), color = "#6a3d9a", size = 0.9,
           stroke = 0.35) +
   scale_shape_manual(values = c(2, 17) %>%
-                       set_names(sprintf("1-%d dates", MIN_RECORD - 1),
+                       set_names(sprintf("1–%d dates", MIN_RECORD - 1),
                                  sprintf("%d or more dates", MIN_RECORD)),
                      name = "Wells: water levels") +
   geom_sf(data = filter(spring_pts, values == "None"), color = "grey60",
@@ -257,11 +257,11 @@ pA <- ggplot() +
   annotate("text", x = st_coordinates(st_centroid(zion))[1],
            y = st_coordinates(st_centroid(zion))[2] + 70000, label = "Zion NP",
            size = PT8, color = "#1b7837", fontface = "bold") +
-  scale_size_manual(values = c("1" = 1, "2-3" = 1.6, "4-9" = 2.4,
+  scale_size_manual(values = c("1" = 1, "2–3" = 1.6, "4–9" = 2.4,
                                "10 or more" = 3.2), drop = FALSE,
                     name = "Springs: discharge values") +
-  scale_fill_manual(values = c("1" = "#c6dbef", "2-3" = "#6baed6",
-                               "4-9" = "#2171b5", "10 or more" = "#08306b"),
+  scale_fill_manual(values = c("1" = "#c6dbef", "2–3" = "#6baed6",
+                               "4–9" = "#2171b5", "10 or more" = "#08306b"),
                     drop = FALSE, name = "Springs: discharge values") +
   geom_sf_label(data = state_lab, aes(label = toupper(NAME)),
                 color = "grey40", size = PT8, fontface = "bold",
@@ -270,7 +270,7 @@ pA <- ggplot() +
   labs(title = "a  Springs and wells coded to the Navajo aquifer in NWIS",
        subtitle = str_c("Tan: Glen Canyon Group outcrop. Dashed blue: published ",
                         "aquifer extent\n(Upper Colorado River Basin only). ",
-                        "Grey points: springs with no discharge value")) +
+                        "Gray points: springs with no discharge value")) +
   theme_esm() +
   # legends below the map, so the map takes the full panel width
   theme(axis.title = element_blank(), legend.position = "bottom",

@@ -289,8 +289,8 @@ pa <- ggplot(ann, aes(wy, bf_mm)) +
   labs(x = NULL, y = "Baseflow (mm/yr)",
        title = "a  Annual baseflow, North Fork Virgin River near Springdale",
        caption = paste0("Blue: river only; dashed: published record including ",
-                        "the Springdale Canal (WY1969-1989); band: BFImax ",
-                        "0.5-0.8")) +
+                        "the Springdale Canal (WY1969–1989); band: BFImax ",
+                        "0.5–0.8")) +
   theme_esm()
 
 pb <- ggplot(dd, aes(wy)) +
@@ -301,7 +301,7 @@ pb <- ggplot(dd, aes(wy)) +
                                 "Baseflow" = "#3070ad"),
                      name = NULL) +
   labs(x = "Water year", y = "Standardized anomaly",
-       title = "b  Baseflow and climatic water balance, WY1980-2025") +
+       title = "b  Baseflow and climatic water balance, WY1980–2025") +
   theme_esm() +
   theme(legend.position = "bottom")
 

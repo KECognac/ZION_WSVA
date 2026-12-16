@@ -60,7 +60,7 @@ pa <- ggplot() +
                date_breaks = "10 years", date_labels = "%Y", expand = c(0, 0)) +
   scale_color_manual(values = ST, name = "Precipitation") +
   labs(x = NULL, y = "Tritium (TU)",
-       title = "a  Tritium in precipitation, thresholds and samples") +
+       title = "a  Tritium in precipitation, thresholds, and samples") +
   theme_esm() +
   theme(legend.position = "top", legend.key.width = unit(0.5, "cm"),
         legend.margin = margin(0, 0, 0, 0)) +

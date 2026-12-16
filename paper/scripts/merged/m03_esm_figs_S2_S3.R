@@ -145,7 +145,7 @@ s1 <- ggplot(long, aes(x, value)) +
              stroke = 0.5) +
   scale_shape_manual(
     values = c(`FALSE` = 21, `TRUE` = 1),
-    labels = c("1988-89 sample", "2005-2025 sample"), name = NULL,
+    labels = c("1988–1989 sample", "2005–2025 sample"), name = NULL,
     guide = guide_legend(override.aes = list(fill = c("grey40", NA),
                                              color = "grey40"))
   ) +

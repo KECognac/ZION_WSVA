@@ -88,7 +88,7 @@ s1 <- ggplot(long, aes(x, value)) +
              stroke = 0.5) +
   scale_shape_manual(
     values = c(`FALSE` = 21, `TRUE` = 1),
-    labels = c("1988-89 sample", "2005-2025 sample"), name = NULL,
+    labels = c("1988–1989 sample", "2005–2025 sample"), name = NULL,
     guide = guide_legend(override.aes = list(fill = c("grey40", NA),
                                              color = "grey40"))
   ) +
@@ -151,10 +151,10 @@ pa <- ggplot(inp, aes(t, c)) +
                         guide = "none") +
   scale_y_log10(labels = scales::comma) +
   annotate("text", x = c(1987.5, 2024.5), y = 3000,
-           label = c("1988-89\nsamples", "2025\nsamples"), hjust = 1,
+           label = c("1988–1989\nsamples", "2025\nsamples"), hjust = 1,
            size = PT8, color = "#cc3030") +
   labs(x = NULL, y = "Tritium in precipitation (TU)",
-       title = "(a) Precipitation, quadrangle containing Zion") +
+       title = "a  Precipitation, quadrangle containing Zion") +
   theme_esm()
 
 # (b) tritium expected for each young fraction: primary two-component line
@@ -197,7 +197,7 @@ pb <- ggplot(lines_b, aes(100 * f, C, color = model)) +
                      name = NULL) +
   coord_cartesian(xlim = c(0, 40), ylim = c(0, 4)) +
   labs(x = "Young-water fraction (%)", y = "Tritium in spring water (TU)",
-       title = "(b) 1988-89 samples") +
+       title = "b  1988–1989 samples") +
   theme_esm() +
   theme(legend.position = "bottom", plot.margin = margin(5, 8, 5, 5),
         legend.key.height = unit(0.3, "cm"),
