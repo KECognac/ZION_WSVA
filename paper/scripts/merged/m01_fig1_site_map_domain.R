@@ -294,7 +294,7 @@ emerg <- read_csv(file.path(MODEL_IN, "spring_heads.csv"),
                            "ZION-9" = "Watercress Spring",
                            "ZION-10" = "Big Spring",
                            "ZION-11" = "Emerald Pools spring"),
-         kind = "Emergence point, not sampled") %>%
+         kind = "Emergence point, not sampled\nfor tritium or carbon-14") %>%
   select(Location, kind, longitude, latitude) %>%
   st_as_sf(coords = c("longitude", "latitude"), crs = 4326) %>%
   st_transform(UTM)
@@ -313,9 +313,9 @@ flow_b <- rd(file.path(EXT, "nhdplus_flowlines.gpkg")) %>%
 
 KC <- c("Sampled, path A" = "#8040cc", "Sampled, path B" = "#208040",
         "Sampled, perched" = "#2060cc",
-        "Emergence point, not sampled" = "white")
+        "Emergence point, not sampled\nfor tritium or carbon-14" = "white")
 KS <- c("Sampled, path A" = 21, "Sampled, path B" = 21,
-        "Sampled, perched" = 22, "Emergence point, not sampled" = 21)
+        "Sampled, perched" = 22, "Emergence point, not sampled\nfor tritium or carbon-14" = 21)
 
 pB <- ggplot() +
   geom_sf(data = geo_g, aes(fill = group), color = NA) +
